@@ -9,6 +9,12 @@ SMS a basso consumo:
 - li inoltra al telefono principale;
 - le rispegne.
 
+## Per iniziare
+
+- **Provare l'app sul telefono (senza computer):** scarica `simrelay-poc.apk` da
+  [Releases](https://github.com/Layaris/SIMRelay/releases/latest) e segui `docs/05-collaudo-telefono.md`.
+- **Sviluppatori / agenti IA:** leggi `AGENTS.md` e `docs/STATO-SVILUPPO.md`.
+
 ## Stato attuale: fase 1–3 (ricerca + proof of concept, testata in simulazione)
 
 | Fase | Stato |

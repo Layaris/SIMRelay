@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.2.0-poc — 2026-11-29
+### Collaudo sul telefono
+- Collaudo automatico senza computer (Diagnostica → Collaudo automatico → Condividi report).
+- Guida passo passo: `docs/05-collaudo-telefono.md`. Regole per agenti IA: `AGENTS.md`, stato: `docs/STATO-SVILUPPO.md`.
+
 ### Test
 - 234 test automatici: JVM + Robolectric sui framework AOSP API 30–37 (Android 11 → 17).
 - Compatibilità delle API nascoste verificata su ogni livello API (catalogo unico delle chiamate).
