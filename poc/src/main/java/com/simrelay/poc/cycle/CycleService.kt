@@ -1,0 +1,204 @@
+package com.simrelay.poc.cycle
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.ServiceCompat
+import com.simrelay.poc.core.EventLog
+import com.simrelay.poc.core.Notifier
+import com.simrelay.poc.core.Prefs
+import com.simrelay.poc.sim.SimController
+import com.simrelay.privileged.EngineStatus
+import com.simrelay.privileged.PrivilegedClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Foreground service attivo SOLO durante un ciclo, un recupero o il controllo post-avvio.
+ * Si ferma da solo al termine: nessun servizio permanente.
+ */
+class CycleService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var job: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action ?: ACTION_RECOVER
+        goForeground("Avvio: ${labelFor(action)}")
+
+        if (job?.isActive == true) {
+            EventLog.log("service", "Richiesta '$action' ignorata: attività già in corso")
+            return START_NOT_STICKY
+        }
+        val prefs = Prefs(this)
+        val config = CycleConfig.fromJson(prefs.cycleConfigJson)
+        val estimatedMs = config?.let { it.maxPerSimMs() * it.simKeys.size + 5 * 60_000 } ?: 15 * 60_000L
+        acquireWakeLock(estimatedMs)
+
+        job = scope.launch {
+            try {
+                when (action) {
+                    ACTION_RUN_NOW, ACTION_RUN_SCHEDULED -> {
+                        recoverIfNeeded("prima di un nuovo ciclo")
+                        if (config == null || config.simKeys.isEmpty()) {
+                            EventLog.log("cycle", "Nessuna configurazione ciclo: niente da fare")
+                        } else {
+                            if (action == ACTION_RUN_SCHEDULED && config.repeatMinutes > 0) {
+                                // Ripianifica subito il prossimo (intervallo trascorso)
+                                AlarmScheduler.scheduleCycle(this@CycleService,
+                                    System.currentTimeMillis() + config.repeatMinutes * 60_000L, config.useAlarmClock)
+                            }
+                            CycleRunner(this@CycleService, ::updateNotification)
+                                .run(config, if (action == ACTION_RUN_NOW) "manuale" else "pianificato")
+                        }
+                    }
+                    ACTION_SAFETY -> {
+                        EventLog.log("watchdog", "Watchdog SIM scattato")
+                        recoverIfNeeded("watchdog")
+                    }
+                    ACTION_RECOVER -> recoverIfNeeded("avvio servizio")
+                    ACTION_BOOT_CHECK -> bootCheck()
+                }
+            } catch (t: Throwable) {
+                EventLog.log("service", "Errore servizio: ${t.javaClass.simpleName}: ${t.message}")
+            } finally {
+                _running.value = false
+                stopSelf()
+            }
+        }
+        _running.value = true
+        return START_NOT_STICKY
+    }
+
+    private suspend fun recoverIfNeeded(reason: String) {
+        val s = CycleState.fromJson(Prefs(this).cycleStateJson) ?: return
+        if (s.finished) return
+        updateNotification("Recupero ciclo interrotto")
+        val r = CycleRunner(this, ::updateNotification).recover(reason)
+        EventLog.log("recover", "Esito recupero: $r")
+    }
+
+    /** Dopo il riavvio: attende Shizuku (max 5 min), registra lo stato SIM, recupera i cicli interrotti. */
+    private suspend fun bootCheck() {
+        val prefs = Prefs(this)
+        prefs.lastBootCheckAt = System.currentTimeMillis()
+        // Ripristina la pianificazione (gli allarmi non sopravvivono al riavvio)
+        CycleConfig.fromJson(prefs.cycleConfigJson)?.let { cfg ->
+            val next = prefs.nextAlarmAt
+            if (next > 0) {
+                val at = if (next > System.currentTimeMillis()) next else System.currentTimeMillis() + 60_000
+                AlarmScheduler.scheduleCycle(this, at, cfg.useAlarmClock)
+            }
+        }
+        updateNotification("Controllo post-riavvio: attesa Shizuku")
+        val client = PrivilegedClient.get(this)
+        val waitedStart = System.currentTimeMillis()
+        val ready = withTimeoutOrNull(5 * 60_000L) {
+            while (client.refreshStatus() != EngineStatus.READY) delay(10_000)
+            true
+        } ?: false
+        val waited = (System.currentTimeMillis() - waitedStart) / 1000
+        if (!ready) {
+            EventLog.log("boot", "Shizuku NON disponibile dopo ${waited}s dal riavvio (stato ${client.status.value})")
+            Notifier.alert(this, Notifier.ID_ENGINE, "Shizuku non attivo dopo il riavvio",
+                "Il controllo SIM è sospeso. Apri SIM Relay PoC → Dispositivo per riavviare Shizuku " +
+                    "(Debug wireless) oppure abilita l'avvio automatico di Shizuku.")
+            return
+        }
+        EventLog.log("boot", "Shizuku disponibile ${waited}s dopo il controllo post-avvio (uid server ${client.serverUid()})")
+        val sim = SimController(this)
+        val subs = runCatching { sim.subscriptions() }.getOrNull()
+        val arr = JSONArray()
+        subs?.subscriptions?.filter { it.inAvailable }?.forEach { s ->
+            val ss = sim.serviceState(s.slotIndex)
+            arr.put(JSONObject().put("key", s.key).put("label", s.label).put("active", s.inActive)
+                .put("uiccAppsEnabled", s.uiccAppsEnabled).put("registered", ss?.registeredCellular))
+        }
+        EventLog.log("boot", "Stato SIM dopo il riavvio: ${arr.length()} disponibili", JSONObject().put("sims", arr))
+        recoverIfNeeded("riavvio del dispositivo")
+    }
+
+    private fun goForeground(text: String) {
+        val n = Notifier.cycleNotification(this, text)
+        // systemExempted è consentito alle app con permesso allarmi esatti; altrimenti specialUse.
+        val preferred = if (AlarmScheduler.canExact(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
+        else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        try {
+            ServiceCompat.startForeground(this, Notifier.ID_CYCLE, n, preferred)
+        } catch (e: Exception) {
+            EventLog.log("service", "startForeground tipo $preferred fallito (${e.javaClass.simpleName}), uso specialUse")
+            ServiceCompat.startForeground(this, Notifier.ID_CYCLE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        }
+    }
+
+    private fun updateNotification(text: String) {
+        _progress.value = text
+        getSystemService(android.app.NotificationManager::class.java)
+            .notify(Notifier.ID_CYCLE, Notifier.cycleNotification(this, text))
+    }
+
+    private fun acquireWakeLock(timeoutMs: Long) {
+        // Wake lock parziale limitato alla durata stimata del ciclo (mai permanente).
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SimRelay:cycle")
+            .apply { acquire(timeoutMs) }
+    }
+
+    override fun onDestroy() {
+        wakeLock?.takeIf { it.isHeld }?.release()
+        scope.cancel()
+        _running.value = false
+        super.onDestroy()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        EventLog.log("service", "Timeout del foreground service (tipo $fgsType): arresto")
+        stopSelf()
+    }
+
+    companion object {
+        const val ACTION_RUN_NOW = "run_now"
+        const val ACTION_RUN_SCHEDULED = "run_scheduled"
+        const val ACTION_SAFETY = "safety"
+        const val ACTION_RECOVER = "recover"
+        const val ACTION_BOOT_CHECK = "boot_check"
+
+        private val _running = MutableStateFlow(false)
+        val running: StateFlow<Boolean> = _running
+        private val _progress = MutableStateFlow("")
+        val progress: StateFlow<String> = _progress
+
+        fun start(context: Context, action: String) {
+            try {
+                context.startForegroundService(Intent(context, CycleService::class.java).setAction(action))
+            } catch (e: Exception) {
+                // Es. ForegroundServiceStartNotAllowedException: registrato per la diagnostica
+                EventLog.log("service", "Avvio servizio '$action' non consentito: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+
+        private fun labelFor(action: String) = when (action) {
+            ACTION_RUN_NOW -> "ciclo manuale"
+            ACTION_RUN_SCHEDULED -> "ciclo pianificato"
+            ACTION_SAFETY -> "watchdog"
+            ACTION_BOOT_CHECK -> "controllo post-riavvio"
+            else -> "recupero"
+        }
+    }
+}
