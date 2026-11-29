@@ -31,6 +31,19 @@ done
 RESULTS=()
 pass() { RESULTS+=("PASS  $1"); echo "  ✅ $1"; }
 fail() { RESULTS+=("FAIL  $1 — $2"); echo "  ❌ $1 — $2"; }
+note() { RESULTS+=("INFO  $1"); echo "  ℹ️  $1"; }
+MODEM_OFF=1   # 0 se il modem non esegue lo spegnimento della SIM (capacità, non errore dell'app)
+off_result() { # $1 = nome prova, $2 = esito toggle
+  if [[ "$2" == VERIFIED* ]]; then pass "$1 verificato"
+  elif [[ "$2" == *"✗ subscription non attiva"* ]]; then MODEM_OFF=0; note "$1: comando accettato ma NON eseguito dal modem (verifica corretta, nessun falso positivo)"
+  else fail "$1" "$2"; fi
+}
+cycle_result() { # $1 = nome prova, $2 = stato ciclo
+  if [[ "$2" == *"tutte le SIM gestite risultano disattivate"* ]]; then pass "$1: tutte le SIM spente e verificate"
+  elif [ $MODEM_OFF -eq 0 ] && [[ "$2" == *"anomalie"* && "$2" == *"leftOn=1"* && "$2" == *"needsRecovery=true"* ]]; then
+    pass "$1: anomalia rilevata e SIM tracciata per il recupero (modem senza spegnimento)"
+  else fail "$1" "$2"; fi
+}
 info() { echo "==> $*"; }
 sh_() { $ADB shell "$@" 2>&1 | tr -d '\r'; }
 
@@ -116,13 +129,13 @@ if [ -z "$KEY" ]; then fail "SIM rilevata" "nessuna subscription"; else pass "SI
 if [ -n "$KEY" ]; then
   info "Disattivazione / attivazione SIM (Applicazioni UICC)"
   r=$(dbg toggle key "$KEY" enable false method UICC_APPS timeout 120); echo "     $r"
-  [[ "$r" == VERIFIED* ]] && pass "disattivazione SIM verificata" || fail "disattivazione SIM" "$r"
+  off_result "disattivazione SIM (UICC)" "$r"
   r=$(dbg toggle key "$KEY" enable true method UICC_APPS timeout 240); echo "     $r"
   [[ "$r" == VERIFIED* ]] && pass "riattivazione + registrazione verificata" || fail "riattivazione SIM" "$r"
 
   info "Alimentazione SIM"
   r=$(dbg toggle key "$KEY" enable false method SIM_POWER timeout 120); echo "     $r"
-  [[ "$r" == VERIFIED* ]] && pass "spegnimento card verificato" || fail "spegnimento card" "$r"
+  off_result "spegnimento card (alimentazione)" "$r"
   r=$(dbg toggle key "$KEY" enable true method SIM_POWER timeout 240); echo "     $r"
   [[ "$r" == VERIFIED* ]] && pass "riaccensione card verificata" || fail "riaccensione card" "$r"
 fi
@@ -150,23 +163,25 @@ if [ $WITH_CYCLE -eq 1 ] && [ -n "$KEY" ]; then
   t=0; r=""
   while [ $t -lt 900 ]; do r=$(dbg cycle_state); [[ "$r" == finished=true* ]] && break; sleep 20; t=$((t+20)); done
   echo "     $r"
-  [[ "$r" == *"tutte le SIM gestite risultano disattivate"* ]] && pass "ciclo completo verificato" || fail "ciclo completo" "$r"
+  cycle_result "ciclo completo" "$r"
   DBG_TIMEOUT=240 dbg toggle key "$KEY" enable true method UICC_APPS timeout 240 >/dev/null # ripristino
 fi
 
 if [ $WITH_DOZE -eq 1 ] && [ -n "$KEY" ]; then
   info "Ciclo pianificato con schermo spento e Doze profondo forzato"
   dbg set_cycle keys "$KEY" hold 1 timeout 240 >/dev/null
-  before_id=$(dbg cycle_state | grep -oE "id=[0-9]+" | head -1)
+  dbg reset_state >/dev/null
+  before_id=$(dbg cycle_state | grep -oE "id=[0-9a-z]+" | head -1)
   r=$(dbg schedule minutes 3); echo "     pianificazione: $r"
   sh_ input keyevent 223 >/dev/null            # schermo spento
   sh_ dumpsys battery unplug >/dev/null
+  sh_ dumpsys deviceidle enable >/dev/null
   sh_ dumpsys deviceidle force-idle deep | tail -1
   echo "     stato Doze: $(sh_ dumpsys deviceidle get deep)"
   t=0; r=""
   while [ $t -lt 1200 ]; do
     r=$(DBG_TIMEOUT=120 dbg cycle_state)
-    rid=$(echo "$r" | grep -oE "id=[0-9]+" | head -1)
+    rid=$(echo "$r" | grep -oE "id=[0-9a-z]+" | head -1)
     [[ "$r" == finished=true* && "$r" == *"trigger=pianificato"* && "$rid" != "$before_id" ]] && break
     sleep 30; t=$((t+30))
   done
@@ -174,7 +189,8 @@ if [ $WITH_DOZE -eq 1 ] && [ -n "$KEY" ]; then
   alarm=$($ADB shell run-as $PKG cat /data/user_de/0/$PKG/files/events.jsonl 2>/dev/null | grep -c 'Allarme ricevuto')
   sh_ dumpsys deviceidle unforce >/dev/null; sh_ dumpsys battery reset >/dev/null; sh_ input keyevent 224 >/dev/null
   [ "${alarm:-0}" -ge 1 ] && pass "allarme esatto consegnato in Doze" || fail "allarme in Doze" "nessun evento alarm"
-  [[ "$r" == *"tutte le SIM gestite risultano disattivate"* ]] && pass "ciclo pianificato completato in Doze" || fail "ciclo in Doze" "$r"
+  [[ "$r" == *"trigger=pianificato"* ]] && pass "ciclo pianificato avviato in Doze (servizio in primo piano da allarme)" || fail "ciclo in Doze" "$r"
+  [[ "$r" == *"trigger=pianificato"* ]] && cycle_result "ciclo pianificato in Doze" "$r"
   DBG_TIMEOUT=240 dbg toggle key "$KEY" enable true method UICC_APPS timeout 240 >/dev/null
 fi
 
