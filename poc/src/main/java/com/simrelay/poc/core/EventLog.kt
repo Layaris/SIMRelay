@@ -35,13 +35,39 @@ object EventLog {
             .put("t", AppClock.now())
             .put("type", type)
             .put("msg", Sanitizer.sanitize(message))
-            .put("data", JSONObject(Sanitizer.sanitize(data.toString())))
+            .put("data", sanitizeStrings(data))
             .toString()
         synchronized(lock) {
             rotateIfNeeded()
             file.appendText(line + "\n")
         }
         android.util.Log.i("SimRelayPoC", "[$type] ${Sanitizer.sanitize(message)}")
+    }
+
+    /**
+     * Sanitizza solo i valori testuali: i numeri (timestamp, contatori, id) restano intatti.
+     * In precedenza l'intero JSON passava dal Sanitizer e i timestamp venivano mascherati.
+     */
+    internal fun sanitizeStrings(obj: JSONObject): JSONObject {
+        val out = JSONObject()
+        for (key in obj.keys()) {
+            out.put(key, when (val v = obj.get(key)) {
+                is String -> Sanitizer.sanitize(v)
+                is JSONObject -> sanitizeStrings(v)
+                is org.json.JSONArray -> org.json.JSONArray().also { arr ->
+                    for (i in 0 until v.length()) {
+                        val item = v.get(i)
+                        arr.put(when (item) {
+                            is String -> Sanitizer.sanitize(item)
+                            is JSONObject -> sanitizeStrings(item)
+                            else -> item
+                        })
+                    }
+                }
+                else -> v
+            })
+        }
+        return out
     }
 
     fun read(limit: Int = 500, since: Long = 0L, type: String? = null): List<Event> = synchronized(lock) {

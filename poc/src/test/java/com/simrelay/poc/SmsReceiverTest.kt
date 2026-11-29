@@ -45,6 +45,7 @@ class SmsReceiverTest {
         assertTrue(e.message, e.message.contains("•••567"))
         assertFalse("numero completo mai registrato", e.message.contains("3331234567"))
         assertFalse("contenuto mai registrato", e.toString().contains("Credito"))
+        assertTrue("timestamp SMS conservato (numerico, non mascherato)", e.data.optLong("smsTimestamp") > 1_000_000_000_000L)
     }
 
     @Test fun alphanumericSenderWithUnicodeText() {

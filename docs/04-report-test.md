@@ -151,11 +151,45 @@ le Impostazioni usano per mostrare o nascondere il toggle "Usa SIM". Conseguenze
   il modem le supporta, altrimenti l'alimentazione SIM; per le eSIM il cambio di profilo;
 - avviso nel registro se si forza il metodo UICC su un modem che non lo supporta.
 
+### 4.4 Spegnimento e accensione con `setSimPowerStateForSlot` (alimentazione SIM)
+
+| Prova | Stato reale osservato | Verifica dell'app |
+|---|---|---|
+| spegni | il modem accetta `SET_SIM_CARD_POWER 0` (risposta senza errori nei log RIL), ma la SIM resta attiva e registrata per oltre 120 s | ✅ **rilevato** come NON verificato |
+
+Il modem simulato dell'emulatore non implementa lo spegnimento della card. Nessuno dei due
+metodi di spegnimento dinamico è quindi verificabile sull'emulatore: il comportamento reale va
+misurato sul Galaxy S24 Plus (diagnostica `canDisablePhysicalSubscription` + test 1–4 del piano).
+
+### 4.5 Modalità aereo (fallback) via `cmd connectivity airplane-mode`
+
+| Fase | Tempo | Stato reale osservato |
+|---|---|---|
+| Aereo ON | ~8 s | voce/dati "radio spenta" (3), non registrata, **nessuna ricerca di rete**; subscription ancora "attiva" (spegne la radio, non la linea) |
+| Aereo OFF | ~7 s | registrata di nuovo su voce e dati |
+
+✅ Fallback pienamente controllabile come shell. Come previsto non equivale al controllo per
+singola SIM: agisce su tutte le linee insieme.
+
 Questo risultato conferma il principio del progetto: **l'esito di un comando non è mai considerato
 un successo senza verificare lo stato reale.**
 
 
-## 5. Come riprodurre
+## 5. Cosa resta da verificare sul Galaxy S24 Plus
+
+I test hanno validato la logica dell'app, la compatibilità con i framework Android 11–17 e le
+chiamate privilegiate reali su Android 16. Restano verificabili **solo sul dispositivo reale**:
+
+1. `canDisablePhysicalSubscription` del modem Samsung (scheda SIM dell'app o comando `status`).
+2. Effetto reale di `setUiccApplicationsEnabled`, `setSimPowerStateForSlot` e del cambio profilo
+   eSIM sul modem Samsung (test 1–4, 13–14 del piano).
+3. Comportamento di One UI: corrispondenza con il SIM Manager (confronto snapshot), "app in
+   sospensione", Auto Blocker.
+4. Shizuku su hardware reale: avvio del servizio entro i suoi 30 s (atteso < 1 s), avvio
+   automatico dopo il riavvio.
+5. Ricezione SMS reali sulle diverse SIM ed eSIM.
+
+## 6. Come riprodurre
 
 ```bash
 ./gradlew testDebugUnitTest                      # JVM + Robolectric (API 30-37)

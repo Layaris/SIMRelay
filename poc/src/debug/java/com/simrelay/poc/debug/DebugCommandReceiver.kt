@@ -73,8 +73,9 @@ class DebugCommandReceiver : BroadcastReceiver() {
                 (if (v.verified) "VERIFIED " else "NOT_VERIFIED ") + v.summary()
             }
             "set_cycle" -> {
-                val subs = sim.subscriptions().subscriptions.filter { it.inAvailable }
-                val keys = i.getStringExtra("keys")?.split(",")?.filter { it.isNotBlank() } ?: subs.map { it.key }
+                // Con chiavi esplicite non serve il servizio privilegiato (utile per i test di pianificazione)
+                val keys = i.getStringExtra("keys")?.split(",")?.filter { it.isNotBlank() }
+                    ?: sim.subscriptions().subscriptions.filter { it.inAvailable }.map { it.key }
                 val cfg = CycleConfig(
                     simKeys = keys,
                     method = ControlMethod.valueOf(i.getStringExtra("method") ?: "AUTO"),
