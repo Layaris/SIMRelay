@@ -386,7 +386,36 @@ private fun yn(b: Boolean) = if (b) "sì" else "no"
 
 @Composable
 fun DiagnosticsScreen(state: UiState, vm: MainViewModel, padding: PaddingValues) {
+    var toggles by remember { mutableStateOf(false) }
+    var airplane by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    if (confirm) ConfirmDialog(
+        "Avviare il collaudo?",
+        (if (toggles) "Ogni SIM verrà spenta e riaccesa con ciascun metodo (alcuni minuti per SIM): durante il test le linee non ricevono chiamate né SMS. Lo stato iniziale viene sempre ripristinato. " else "") +
+            (if (airplane) "La modalità aereo verrà attivata per circa un minuto. " else "") +
+            "Tieni l'app aperta fino alla fine.",
+        onConfirm = { vm.runSelfTest(toggles, airplane) }, onDismiss = { confirm = false },
+    )
     LazyColumn(contentPadding = padding) {
+        item {
+            Section("Collaudo automatico (senza computer)") {
+                Text("Raccoglie le informazioni del telefono e, se scegli, prova ogni metodo di spegnimento su ogni SIM verificando lo stato reale. Al termine condividi il report (Telegram, email…): non contiene numeri completi, ICCID né testi SMS.",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = toggles, onCheckedChange = { toggles = it }); Spacer(Modifier.width(8.dp))
+                    Text("Test spegnimento/accensione SIM", style = MaterialTheme.typography.bodyMedium)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = airplane, onCheckedChange = { airplane = it }); Spacer(Modifier.width(8.dp))
+                    Text("Test modalità aereo", style = MaterialTheme.typography.bodyMedium)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = state.busy == null, onClick = { confirm = true }) { Text("Avvia collaudo") }
+                    OutlinedButton(enabled = state.selfTestReport != null, onClick = vm::shareSelfTest) { Text("Condividi report") }
+                }
+                state.selfTestReport?.let { Mono(it.lineSequence().takeWhile { l -> l.isNotBlank() || it.startsWith("=") }.take(40).joinToString("\n")) }
+            }
+        }
         item {
             Section("Report") {
                 Text("Il report è sanitizzato (ICCID, IMSI, IMEI e numeri mascherati) e non contiene testi SMS.",

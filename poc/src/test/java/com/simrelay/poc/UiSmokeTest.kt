@@ -37,6 +37,7 @@ class UiSmokeTest {
         compose.onNodeWithText("Nessuna: selezionale nella scheda SIM.").assertIsDisplayed()
 
         compose.onNodeWithText("Diagnostica").performClick()
-        compose.onNodeWithText("Esporta report").assertIsDisplayed()
+        compose.onNodeWithText("Collaudo automatico (senza computer)").assertIsDisplayed()
+        compose.onNodeWithText("Avvia collaudo").assertIsDisplayed()
     }
 }

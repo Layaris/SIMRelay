@@ -45,6 +45,7 @@ data class UiState(
     val deviceInfo: Map<String, String> = emptyMap(),
     val uiccInfo: String? = null,
     val sims: List<SimRow> = emptyList(),
+    val selfTestReport: String? = null,
     val canDisablePhysical: Boolean? = null,
     val airplane: Boolean? = null,
     val busy: String? = null,
@@ -244,6 +245,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun runDiagnostic(id: String) = launchBusy("Diagnostica $id") {
         val o = JSONObject(sim.raw { it.runDiagnostic(id) })
         _state.update { it.copy(diagOutput = o.optString("text", "errore: " + o.optString("error"))) }
+    }
+
+    /** Collaudo automatico sul telefono (nessun computer necessario). */
+    fun runSelfTest(toggles: Boolean, airplane: Boolean) = launchBusy("Collaudo automatico") {
+        val report = com.simrelay.poc.diag.SelfTest(ctx, sim).run(
+            com.simrelay.poc.diag.SelfTest.Options(toggles, airplane)
+        ) { step -> _state.update { it.copy(busy = "Collaudo: $step") } }
+        _state.update { it.copy(selfTestReport = report, message = "Collaudo terminato: condividi il report") }
+        refreshSimsInline()
+    }
+
+    fun shareSelfTest() {
+        _state.value.selfTestReport?.let { Diagnostics.share(ctx, it, "simrelay-collaudo") }
     }
 
     fun exportReport(includeDumps: Boolean) = launchBusy("Generazione report") {
