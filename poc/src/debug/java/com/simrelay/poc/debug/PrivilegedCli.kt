@@ -47,7 +47,8 @@ object PrivilegedCli {
 
     private fun snapshot() {
         out("identity", svc.identity)
-        out("canDisablePhysical", JSONObject(svc.subscriptions).opt("canDisablePhysicalSubscription").toString())
+        // opt() restituisce null se il campo manca (o la lettura è fallita): niente toString() su null
+        out("canDisablePhysical", JSONObject(svc.subscriptions).opt("canDisablePhysicalSubscription")?.toString() ?: "null")
         out("device", svc.deviceInfo)
         out("subs", svc.subscriptions)
         out("uicc", svc.uiccInfo)

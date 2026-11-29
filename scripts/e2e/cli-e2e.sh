@@ -69,10 +69,11 @@ APKPATH=$(sh_ pm path $PKG | head -1 | sed 's/^package://')
 
 info "Fotografia dello stato (servizio privilegiato via app_process)"
 SNAP=$(cli snapshot)
+ERR=$(line "$SNAP" error); [ -n "$ERR" ] && echo "     errore CLI: $ERR"
 ID=$(line "$SNAP" identity); echo "     $ID"
 [[ "$ID" == *'"uid":2000'* ]] && pass "identità shell (uid 2000)" || fail "identità shell" "$ID"
 SUBS=$(line "$SNAP" subs)
-[[ "$SUBS" == *'"ok":true'* ]] && pass "ISub: elenco subscription" || fail "ISub: elenco subscription" "${SUBS:0:200}"
+[[ "$SUBS" == *'"ok":true'* ]] && pass "ISub: elenco subscription" || fail "ISub: elenco subscription" "${SUBS:0:200}${ERR:+ (errore CLI: $ERR)}"
 NSUB=$(echo "$SUBS" | grep -o '"subId":[0-9-]*' | wc -l | tr -d ' ')
 SUBID=$(echo "$SUBS" | grep -o '"subId":[0-9]*' | head -1 | cut -d: -f2)
 KEY=$(echo "$SUBS" | grep -o '"key":"[0-9a-f]*"' | head -1 | cut -d'"' -f4)
@@ -100,6 +101,7 @@ fi
 
 info "Modalità aereo"
 A=$(cli airplane)
+AERR=$(line "$A" error); [ -n "$AERR" ] && echo "     errore CLI: $AERR"
 echo "$A" | grep -q "^CLI|airplane-on-ok|" && pass "aereo ON: radio spenta e nessuna ricerca di rete" || fail "aereo ON" "$(line "$A" airplane-on-timeout | cut -c1-160)"
 echo "$A" | grep -q "^CLI|airplane-off-ok|" && pass "aereo OFF: SIM di nuovo registrata" || fail "aereo OFF" "$(line "$A" airplane-off-timeout | cut -c1-160)"
 

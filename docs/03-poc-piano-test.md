@@ -81,12 +81,12 @@ controlli ✓ ✗ ⚠ ?) e cosa mostra il SIM Manager Samsung.
 | 8 | Schermo spento | *Test* → **Tra 2 min** → spegni lo schermo | il ciclo parte all'orario, report in notifica | NON ESEGUITO |
 | 9 | Telefono bloccato | come 8, con blocco sicuro (PIN/biometria) | come 8 | NON ESEGUITO |
 | 10 | Senza computer | Avvia Shizuku, scollega il PC, ripeti 8 | come 8 | NON ESEGUITO |
-| 11 | Riavvio | a) riavvia con un ciclo pianificato; b) riavvia durante la permanenza | eventi `boot`; Shizuku disponibile o notifica; ciclo interrotto → SIM spenta dal recupero; allarme ripianificato | NON ESEGUITO |
+| 11 | Riavvio | a) riavvia con un ciclo pianificato; b) riavvia durante la permanenza; c) riavvia dopo uno spegnimento via *Alimentazione SIM* | eventi `boot`; Shizuku disponibile o notifica; ciclo interrotto → SIM spenta dal recupero (anche quando Shizuku torna attivo più tardi); allarme ripianificato; c) SIM gestite rispente dopo il boot | NON ESEGUITO |
 | 12 | Doze e risparmio energetico | **Tra 15 min**, schermo spento e telefono fermo, oppure `scripts/adb/doze-test.sh enter`; ripeti con risparmio energetico attivo | il ciclo parte all'orario (±1 min con `setAlarmClock`) | NON ESEGUITO |
 | 13 | eSIM inattive accessibili | *SIM*: un profilo eSIM spento compare tra le "disponibili"? | elencato con `inAvailable` e non attivo | NON ESEGUITO |
-| 14 | Metodo *Alimentazione SIM* | Solo su SIM fisica: disattiva/attiva | stato verificato o errore documentato | NON ESEGUITO |
+| 14 | Metodo *Alimentazione SIM* e *Automatico* | Solo su SIM fisica: disattiva/attiva con *Alimentazione SIM*; poi con *Automatico* | stato verificato o "non eseguito dal modem" documentato; in *Automatico* il secondo tentativo usa il metodo alternativo | NON ESEGUITO |
 | 15 | Fallback modalità aereo | *Test* → **Esegui test aereo** | modalità aereo comandata e verificata; stato Wi-Fi prima/dopo annotato | NON ESEGUITO |
-| 16 | Watchdog | Avvia un ciclo, poi Impostazioni → App → PoC → **Arresto forzato** durante la permanenza; riapri l'app → *Recupera ciclo interrotto* | la SIM accesa dal ciclo viene spenta e verificata; esito "interrotto" | NON ESEGUITO |
+| 16 | Watchdog | Avvia un ciclo, poi Impostazioni → App → PoC → **Arresto forzato** durante la permanenza; riapri l'app → *Recupera ciclo interrotto* | la SIM accesa dal ciclo viene spenta e verificata; esito "interrotto"; un nuovo ciclo non parte finché il recupero è in sospeso | NON ESEGUITO |
 | 17 | Shizuku interrotto | Durante un ciclo disattiva il debug wireless | ciclo segnala errore, recupero rimandato con notifica; dopo il riavvio di Shizuku il recupero spegne la SIM | NON ESEGUITO |
 
 Nota sul test 16: dopo un **arresto forzato** Android annulla gli allarmi dell'app e non le

@@ -19,7 +19,7 @@
 | JVM | OpenJDK 21, JUnit 4 |
 | Robolectric | 4.18.1, framework AOSP per API **30, 31, 32, 33, 34, 35, 36, 37** (Android 11 → 17) |
 | Emulatore Android 16 | Android Emulator 37.3.10, `system-images;android-36;default;x86_64` (AOSP), 4 core, 4 GB, `-accel off` (TCG). Boot a freddo: circa 28 minuti |
-| Emulatore Android 17 | stessa configurazione con `system-images;android-37.0;default;x86_64` (vedi sezione 4.7) |
+| Emulatore Android 17 | stessa configurazione con `system-images;android-37.0;default;x86_64` (vedi sezione 4.8) |
 | Shizuku | v13.6.0 (release ufficiale RikkaApps) |
 
 L'ambiente cloud non ha KVM (macchina virtuale senza virtualizzazione annidata). L'emulatore
@@ -53,7 +53,7 @@ binder del servizio privilegiato trovi un overload compatibile e che i getter ne
 | ReceiversAndSchedulerTest: boot, allarmi esatti/inesatti/sveglia | 30, 31, 34, 35, 36, 37 | 42 | ✅ |
 | UiSmokeTest: avvio UI e navigazione tra le schede | 30, 31, 34, 36, 37 | 5 | ✅ |
 | StateVerifierTest, CycleStateTest, SanitizerTest, SimJsonTest [JVM] | — | 18 | ✅ |
-| **Totale** | | **215** | **✅ 0 falliti** |
+| **Totale** (dopo le correzioni della revisione, sezione 3.1) | | **234** | **✅ 0 falliti** |
 
 Scenari coperti dal ciclo simulato:
 - attivazione sequenziale con verifica della registrazione e della disattivazione, mai due SIM accese insieme;
@@ -109,6 +109,33 @@ Nessun errore `NewApi` dopo le correzioni. Avvisi residui intenzionali e documen
 | 17 | Timestamp numerici mascherati nel registro eventi | Ora degli SMS persa | [EMU] SMS reale | Sanitizzazione dei soli valori testuali (nuovo test) |
 | 18 | `setUiccApplicationsEnabled` accettato ma ignorato dal modem quando non supportato | Falso "spento" senza verifica | [EMU] + AOSP | Lettura di `canDisablePhysicalSubscription`, metodo Automatico, avviso (3 nuovi test) |
 | 19 | HiddenApiBypass: dipendenza inutile nei processi `app_process`, circa 2 s di avvio | Avvio del servizio più lento, accessi non sicuri | [EMU] log | Dipendenza rimossa |
+
+### 3.1 Revisione indipendente del codice
+
+Dopo i test, un revisore separato ha riletto il codice critico senza conoscere le conclusioni
+precedenti. Ha trovato violazioni dell'invariante di sicurezza: una SIM accesa dal ciclo non deve
+mai restare accesa a tempo indefinito. Ogni segnalazione è stata verificata sul codice, corretta e
+coperta da un nuovo test.
+
+| # | Problema | Gravità | Correzione |
+|---|---|---|---|
+| 20 | Una sola SIM tracciata come "lasciata accesa": lo spegnimento verificato della SIM B cancellava traccia e watchdog della SIM A rimasta accesa | critica | Insieme `leftOnKeys`; la chiave lascia l'insieme solo dopo la propria verifica; watchdog annullato solo a insieme vuoto |
+| 21 | Un nuovo ciclo sovrascriveva lo stato con una SIM ancora da spegnere | alta | Il ciclo non parte finché il recupero è in sospeso |
+| 22 | Recupero senza nuovi tentativi (motore assente, spegnimento non verificato, controllo post-avvio fallito) | alta | Nuovi tentativi ogni 15 min per 8 volte, poi ogni ora, finché resta una SIM accesa; rete di sicurezza a fine servizio; recupero automatico quando Shizuku torna disponibile |
+| 23 | Una lettura fallita dello stato contava come "SIM spenta verificata" | alta | Errore di lettura = mai verificato; annullamento non più intercettato |
+| 24 | Proxy dei servizi di sistema non più validi dopo il riavvio del processo telefonia | alta | Proxy riacquisiti se morti, secondo tentativo su `DeadObjectException` |
+| 25 | Slot -1 di una SIM spenta usato al posto dello slot memorizzato | media | Slot negativi ignorati |
+| 26 | Ciclo singolo ripetuto a ogni riavvio | media | Orario azzerato quando l'allarme singolo scatta |
+| 27 | Catena delle ripetizioni interrotta da errori o cicli lunghi; `stopSelf` poteva chiudere richieste appena arrivate | media | Ripianificazione prima del ciclo, `stopSelfResult` |
+| 28 | SIM spente via alimentazione riaccese dal riavvio | media | SIM gestite rispente dopo il boot (`keepManagedOff`) |
+| 29 | Senza `<queries>`, a Shizuku spento l'app lo dava "non installato" (Android 11+) | media | Dichiarazione `<queries>` |
+| 30 | `dataState` "in servizio" anche con sola registrazione Wi-Fi calling | bassa | Registrazione cellulare solo da WWAN |
+| 31 | Chiave SIM = hash dell'ICCID non salato (invertibile per forza bruta); impronta SMS che esponeva codici brevi | bassa | HMAC con segreto casuale per installazione |
+| 32 | Lettura del registro eventi sul thread dell'interfaccia | bassa | Lettura in background |
+| 33 | CLI di collaudo: `NullPointerException` se `canDisablePhysicalSubscription` è assente | bassa (solo strumenti di test) | Valore nullo gestito; errori della CLI mostrati dallo script |
+
+Inoltre il metodo **Automatico** ora prova il metodo alternativo al secondo tentativo di
+spegnimento e ricorda per ogni SIM il metodo che l'ha spenta, per riaccenderla con lo stesso.
 
 ## 4. Test end-to-end su emulatore [EMU]
 
@@ -197,7 +224,31 @@ valori testuali (bug 17).
 - **Android 16:** pianificazione riuscita (`setExactAndAllowWhileIdle`, permesso concesso), Doze
   profondo forzato (`IDLE`). La verifica della consegna è stata **interrotta**: la sessione
   dell'emulatore ha raggiunto il limite di 2 ore dell'ambiente cloud prima dell'orario pianificato.
-- **Android 17:** vedi sezione 4.8.
+- **Android 17:** non verificato (vedi sezione 4.8).
+
+### 4.8 Android 17 (API 37.0) — esito parziale
+
+| Verifica | Esito |
+|---|---|
+| Boot dell'immagine `android-37.0` in emulazione software | ✅ 26 minuti |
+| Installazione della build di collaudo | ✅ (dopo aver atteso la disponibilità dei servizi di sistema) |
+| Servizio privilegiato eseguito come shell (uid 2000, SDK 37) | ✅ |
+| Chiamate di telefonia, modalità aereo, SMS, Doze | ⏳ **non completati per instabilità dell'ambiente** |
+
+In emulazione software `qemu` usa di fatto circa una sola CPU dell'host. L'immagine di Android 17
+è più pesante: il watchdog di sistema ha terminato `system_server` più volte
+(`WATCHDOG KILLING SYSTEM PROCESS: Blocked in handler on main thread for 65s`). Una volta è
+successo durante una compilazione in parallelo, le altre senza carichi esterni. Con
+`com.android.phone` in continuo riavvio i servizi `isub`/`phone` restavano non registrati, quindi
+le chiamate di telefonia non erano eseguibili. Le verifiche per Android 17 si basano quindi su:
+- framework AOSP API 37 in Robolectric (compatibilità delle API nascoste e componenti, sezione 2);
+- CI GitHub con emulatore accelerato KVM API 37.0 (`.github/workflows/ci.yml`), da eseguire
+  appena il progetto sarà su GitHub.
+
+La tornata ha anche rivelato un bug nella CLI di collaudo (`NullPointerException` quando
+`canDisablePhysicalSubscription` non è disponibile), ora corretto (bug 33). Lo script `cli-e2e`
+adesso attende che i servizi di sistema siano registrati (non solo `sys.boot_completed`), ritenta
+l'installazione e mostra gli errori della CLI.
 
 Questo risultato conferma il principio del progetto: **l'esito di un comando non è mai considerato
 un successo senza verificare lo stato reale.**
@@ -205,8 +256,8 @@ un successo senza verificare lo stato reale.**
 
 ## 5. Cosa resta da verificare sul Galaxy S24 Plus
 
-I test hanno validato la logica dell'app, la compatibilità con i framework Android 11–17 e le
-chiamate privilegiate reali su Android 16. Restano verificabili **solo sul dispositivo reale**:
+I test hanno validato la logica dell'app, la compatibilità con i framework Android 11–17, le
+chiamate privilegiate reali su Android 16 e l'esecuzione del servizio privilegiato su Android 17. Restano verificabili **solo sul dispositivo reale**:
 
 1. `canDisablePhysicalSubscription` del modem Samsung (scheda SIM dell'app o comando `status`).
 2. Effetto reale di `setUiccApplicationsEnabled`, `setSimPowerStateForSlot` e del cambio profilo
