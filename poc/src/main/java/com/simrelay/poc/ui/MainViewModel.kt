@@ -19,7 +19,9 @@ import com.simrelay.privileged.EngineStatus
 import com.simrelay.privileged.PrivilegedClient
 import com.simrelay.privileged.ServiceStateSnapshot
 import com.simrelay.privileged.SubscriptionSnapshot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,10 +93,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 permissions = Diagnostics.permissionStatus(ctx),
                 lastCycle = CycleState.fromJson(prefs.cycleStateJson),
                 nextAlarmAt = prefs.nextAlarmAt,
-                events = EventLog.read(300).reversed(),
             )
         }
         if (client.status.value == EngineStatus.READY) refreshSims()
+        refreshEvents()
+    }
+
+    /** Il registro può arrivare a 1 MB: lettura e parsing fuori dal thread dell'interfaccia. */
+    private fun refreshEvents() {
+        viewModelScope.launch {
+            val events = withContext(Dispatchers.IO) { EventLog.read(300).reversed() }
+            _state.update { it.copy(events = events) }
+        }
     }
 
     fun refreshSims() = launchBusy("Lettura stato SIM", quiet = true) {
@@ -275,7 +285,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 SimRow(s, if (s.inAvailable) sim.serviceState(s.slotIndex) else null, visible?.contains(s.subId),
                     s.subId == subs.defaultDataSubId, s.subId == subs.defaultVoiceSubId)
             }
-        _state.update { it.copy(sims = rows, events = EventLog.read(300).reversed()) }
+        _state.update { it.copy(sims = rows) }
+        refreshEvents()
     }
 
     private fun launchBusy(label: String, quiet: Boolean = false, block: suspend () -> Unit) {
@@ -291,7 +302,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 EventLog.log("ui", "Errore in '$label': ${t.javaClass.simpleName}: ${t.message}")
                 _state.update { it.copy(message = "Errore: ${t.message}") }
             } finally {
-                _state.update { it.copy(busy = null, events = EventLog.read(300).reversed()) }
+                _state.update { it.copy(busy = null) }
+                refreshEvents()
             }
         }
     }

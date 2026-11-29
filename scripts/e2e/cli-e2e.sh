@@ -41,14 +41,26 @@ dbg() { # comando al ricevitore di debug (solo build di test)
   sh_ am broadcast -a $PKG.DEBUG -n $PKG/.debug.DebugCommandReceiver --es cmd "$cmd" "${extras[@]}" >/dev/null
 }
 
+# Pronto = boot completato E servizi di sistema registrati (dopo un riavvio del framework
+# sys.boot_completed resta a 1 mentre system_server non è ancora disponibile).
+wait_ready() {
+  $ADB wait-for-device
+  until [ "$(sh_ getprop sys.boot_completed)" = "1" ] \
+     && sh_ service check package | grep -q ": found" \
+     && sh_ service check isub | grep -q ": found"; do sleep 10; done
+}
 info "Attesa dispositivo"
-$ADB wait-for-device
-until [ "$(sh_ getprop sys.boot_completed)" = "1" ]; do sleep 5; done
+wait_ready
 EMU=0; [ "$(sh_ getprop ro.kernel.qemu)" = "1" ] || [[ "$(sh_ getprop ro.boot.hardware)" == ranchu* ]] && EMU=1
 info "Dispositivo: $(sh_ getprop ro.product.model) — Android $(sh_ getprop ro.build.version.release) (SDK $(sh_ getprop ro.build.version.sdk)), emulatore=$EMU"
 
 if [ $SKIP_INSTALL -eq 0 ]; then
-  $ADB install -r -g "$APK" >/dev/null && pass "installazione PoC (build di collaudo)" || { fail "installazione" "$APK"; exit 1; }
+  ok=0
+  for i in 1 2 3; do
+    out=$($ADB install -r -g "$APK" 2>&1) && { ok=1; break; }
+    echo "     installazione non riuscita (tentativo $i): $(echo "$out" | tail -1)"; sleep 30; wait_ready
+  done
+  [ $ok -eq 1 ] && pass "installazione PoC (build di collaudo)" || { fail "installazione" "$(echo "$out" | tail -1)"; exit 1; }
 fi
 for p in android.permission.READ_PHONE_STATE android.permission.RECEIVE_SMS android.permission.POST_NOTIFICATIONS; do sh_ pm grant $PKG $p >/dev/null; done
 sh_ appops set $PKG SCHEDULE_EXACT_ALARM allow >/dev/null

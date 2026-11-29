@@ -44,6 +44,23 @@ class Prefs(context: Context) {
         return if (o.has(key)) o.getInt(key) else null
     }
 
+    /** Metodo con cui ciascuna SIM è stata spenta l'ultima volta (verificato). */
+    fun rememberOffMethod(key: String, method: String) {
+        val o = JSONObject(sp.getString("off_methods", "{}")!!)
+        o.put(key, method)
+        sp.edit().putString("off_methods", o.toString()).apply()
+    }
+
+    fun offMethod(key: String): String? {
+        val o = JSONObject(sp.getString("off_methods", "{}")!!)
+        return if (o.has(key)) o.getString(key) else null
+    }
+
+    /** Dopo un riavvio: SIM gestite da rispegnere appena il motore privilegiato è disponibile. */
+    var enforceOffPending: Boolean
+        get() = sp.getBoolean("enforce_off_pending", false)
+        set(v) { sp.edit().putBoolean("enforce_off_pending", v).apply() }
+
     /** Hash SMS recenti (deduplicazione). Mantiene al massimo 500 voci. */
     fun seenSmsHash(hash: String): Boolean {
         val list = sp.getString("sms_hashes", "")!!.split(',').filter { it.isNotBlank() }.toMutableList()

@@ -35,19 +35,30 @@ class CycleService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_RECOVER
         goForeground("Avvio: ${labelFor(action)}")
-
-        if (job?.isActive == true) {
-            EventLog.log("service", "Richiesta '$action' ignorata: attività già in corso")
-            return START_NOT_STICKY
-        }
+        lastStartId = startId
         val prefs = Prefs(this)
         val config = CycleConfig.fromJson(prefs.cycleConfigJson)
+
+        if (action == ACTION_RUN_SCHEDULED) {
+            // Prima di tutto: la catena delle ripetizioni non deve dipendere dall'esito (o dalla
+            // durata) del ciclo; un allarme singolo già scattato non va ripetuto dopo un riavvio.
+            if (config != null && config.repeatMinutes > 0) {
+                AlarmScheduler.scheduleCycle(this, System.currentTimeMillis() + config.repeatMinutes * 60_000L, config.useAlarmClock)
+            } else {
+                prefs.nextAlarmAt = 0
+            }
+        }
+        if (job?.isActive == true) {
+            EventLog.log("service", "Richiesta '$action' non eseguita: attività già in corso (il watchdog resta armato)")
+            return START_NOT_STICKY
+        }
         val estimatedMs = config?.let { it.maxPerSimMs() * it.simKeys.size + 5 * 60_000 } ?: 15 * 60_000L
         acquireWakeLock(estimatedMs)
 
@@ -56,30 +67,35 @@ class CycleService : Service() {
                 when (action) {
                     ACTION_RUN_NOW, ACTION_RUN_SCHEDULED -> {
                         recoverIfNeeded("prima di un nuovo ciclo")
-                        if (config == null || config.simKeys.isEmpty()) {
-                            EventLog.log("cycle", "Nessuna configurazione ciclo: niente da fare")
-                        } else {
-                            if (action == ACTION_RUN_SCHEDULED && config.repeatMinutes > 0) {
-                                // Ripianifica subito il prossimo (intervallo trascorso)
-                                AlarmScheduler.scheduleCycle(this@CycleService,
-                                    System.currentTimeMillis() + config.repeatMinutes * 60_000L, config.useAlarmClock)
-                            }
-                            CycleRunner(this@CycleService, onProgress = ::updateNotification)
+                        when {
+                            CycleState.fromJson(prefs.cycleStateJson)?.needsRecovery == true ->
+                                EventLog.log("cycle", "Ciclo non avviato: recupero delle SIM rimaste accese in sospeso")
+                            config == null || config.simKeys.isEmpty() ->
+                                EventLog.log("cycle", "Nessuna configurazione ciclo: niente da fare")
+                            else -> CycleRunner(this@CycleService, onProgress = ::updateNotification)
                                 .run(config, if (action == ACTION_RUN_NOW) "manuale" else "pianificato")
                         }
                     }
                     ACTION_SAFETY -> {
                         EventLog.log("watchdog", "Watchdog SIM scattato")
                         recoverIfNeeded("watchdog")
+                        enforceManagedOffIfPending()
                     }
-                    ACTION_RECOVER -> recoverIfNeeded("avvio servizio")
+                    ACTION_RECOVER -> {
+                        recoverIfNeeded("avvio servizio")
+                        enforceManagedOffIfPending()
+                    }
                     ACTION_BOOT_CHECK -> bootCheck()
                 }
             } catch (t: Throwable) {
                 EventLog.log("service", "Errore servizio: ${t.javaClass.simpleName}: ${t.message}")
             } finally {
+                // Rete di sicurezza: se resta una SIM da spegnere, nuovo tentativo tra 15 minuti
+                // (anche dopo eccezioni, annullamento del servizio o motore non disponibile).
+                val pending = CycleState.fromJson(prefs.cycleStateJson)?.needsRecovery == true || prefs.enforceOffPending
+                if (pending) AlarmScheduler.scheduleSafety(this@CycleService, System.currentTimeMillis() + CycleRunner.SAFETY_RETRY_MS)
                 _running.value = false
-                stopSelf()
+                stopSelfResult(lastStartId)
             }
         }
         _running.value = true
@@ -94,10 +110,44 @@ class CycleService : Service() {
         EventLog.log("recover", "Esito recupero: $r")
     }
 
+    /**
+     * SIM gestite trovate accese dopo un riavvio (es. spente via alimentazione, che non
+     * sopravvive al riavvio): vengono rispente e verificate appena il motore è disponibile.
+     */
+    private suspend fun enforceManagedOffIfPending() {
+        val prefs = Prefs(this)
+        if (!prefs.enforceOffPending) return
+        val cfg = CycleConfig.fromJson(prefs.cycleConfigJson)
+        if (cfg == null || !cfg.keepManagedOff || cfg.simKeys.isEmpty()) { prefs.enforceOffPending = false; return }
+        if (PrivilegedClient.get(this).refreshStatus() != EngineStatus.READY) return
+        val sim = SimController(this)
+        val subs = try {
+            sim.subscriptions()
+        } catch (e: Exception) {
+            EventLog.log("boot", "Verifica SIM gestite non possibile: ${e.javaClass.simpleName}")
+            return
+        }
+        var allOff = true
+        for (key in cfg.simKeys) {
+            val sub = subs.subscriptions.firstOrNull { it.key == key } ?: continue
+            if (!sub.inActive) continue
+            updateNotification("Rispegnimento ${sub.label}")
+            val method = sim.resolve(sub, cfg.method)
+            EventLog.log("boot", "SIM gestita ${sub.label} accesa fuori ciclo: spegnimento via ${method.label}")
+            sim.setEnabled(sub, false, method)
+            val v = sim.waitFor(com.simrelay.poc.sim.Target.DISABLED, key, method, 60_000, sub.slotIndex.takeIf { it >= 0 })
+            if (v.verified) sim.rememberOffMethod(key, method) else allOff = false
+        }
+        if (allOff) prefs.enforceOffPending = false
+    }
+
     /** Dopo il riavvio: attende Shizuku (max 5 min), registra lo stato SIM, recupera i cicli interrotti. */
     private suspend fun bootCheck() {
         val prefs = Prefs(this)
         prefs.lastBootCheckAt = System.currentTimeMillis()
+        CycleConfig.fromJson(prefs.cycleConfigJson)?.let { cfg ->
+            if (cfg.keepManagedOff && cfg.simKeys.isNotEmpty()) prefs.enforceOffPending = true
+        }
         // Ripristina la pianificazione (gli allarmi non sopravvivono al riavvio)
         CycleConfig.fromJson(prefs.cycleConfigJson)?.let { cfg ->
             val next = prefs.nextAlarmAt
@@ -138,6 +188,7 @@ class CycleService : Service() {
         }
         EventLog.log("boot", "Stato SIM dopo il riavvio: ${arr.length()} disponibili", JSONObject().put("sims", arr))
         recoverIfNeeded("riavvio del dispositivo")
+        enforceManagedOffIfPending()
     }
 
     private fun goForeground(text: String) {

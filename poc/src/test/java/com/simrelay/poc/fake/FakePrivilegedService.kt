@@ -26,8 +26,10 @@ class FakeSim(
     var profileEnabled: Boolean = true,
     var registrationDelayMs: Long = 15_000,
     var neverRegisters: Boolean = false,
-    /** Il comando di spegnimento risponde "ok" ma lo stato non cambia. */
+    /** Ogni comando di spegnimento (UICC, alimentazione, profilo) risponde "ok" ma lo stato non cambia. */
     var ignoreDisable: Boolean = false,
+    /** Il modem ignora solo il flag UICC (come l'emulatore): conta solo l'alimentazione. */
+    var uiccIgnored: Boolean = false,
     /** Il comando di accensione genera un'eccezione (es. binder morto). */
     var throwOnEnable: Boolean = false,
 ) {
@@ -80,9 +82,15 @@ class FakePrivilegedService(val sims: MutableList<FakeSim>) : IPrivilegedService
 
     override fun destroy() {}
 
+    override fun setKeySecret(secretHex: String?) {}
+
+    /** Simula letture fallite (servizio privilegiato non raggiungibile / binder morto). */
+    var failReads = false
+
     override fun getIdentity(): String = JSONObject().put("uid", 2000).put("pid", 1).put("sdk", 36).toString()
 
     override fun getSubscriptions(): String {
+        if (failReads) return err("DeadObjectException: simulato")
         val arr = JSONArray()
         sims.forEach { s ->
             arr.put(JSONObject()
@@ -106,6 +114,11 @@ class FakePrivilegedService(val sims: MutableList<FakeSim>) : IPrivilegedService
         val sim = sims.firstOrNull { it.subId == subId } ?: return err("IllegalArgumentException: subId $subId")
         if (enabled && sim.throwOnEnable) throw IllegalStateException("binder simulato non disponibile")
         if (!enabled && sim.ignoreDisable) return ok("ISub.setUiccApplicationsEnabled")
+        if (sim.uiccIgnored) {
+            sim.uiccEnabled = enabled
+            sim.ignoreUiccFlag = true
+            return ok("ISub.setUiccApplicationsEnabled")
+        }
         // Modem senza supporto (es. emulatore): il flag nel database cambia, il modem no.
         if (!sim.embedded && !canDisablePhysical) {
             sim.uiccEnabled = enabled
@@ -122,6 +135,7 @@ class FakePrivilegedService(val sims: MutableList<FakeSim>) : IPrivilegedService
     override fun setSimPowerState(slotIndex: Int, state: Int): String {
         calls += "power:$slotIndex:$state"
         sims.filter { it.homeSlot == slotIndex && !it.embedded }.forEach { s ->
+            if (state == 0 && s.ignoreDisable) return@forEach
             val was = s.active
             s.poweredDown = state == 0
             s.updateActivity(was)
@@ -134,6 +148,7 @@ class FakePrivilegedService(val sims: MutableList<FakeSim>) : IPrivilegedService
         calls += "switch:$cardId:$subId:$portIndex"
         if (subId == -1) {
             sims.filter { it.embedded && it.cardId == cardId && it.port == portIndex && it.profileEnabled }.forEach { s ->
+                if (s.ignoreDisable) return@forEach
                 val was = s.active
                 s.profileEnabled = false
                 s.updateActivity(was)
@@ -156,6 +171,7 @@ class FakePrivilegedService(val sims: MutableList<FakeSim>) : IPrivilegedService
     }
 
     override fun getServiceState(slotIndex: Int): String {
+        if (failReads) return err("DeadObjectException: simulato")
         val now = AppClock.now()
         val sim = sims.firstOrNull { it.active && it.currentSlot == slotIndex }
         val o = JSONObject().put("ok", true).put("slotIndex", slotIndex)

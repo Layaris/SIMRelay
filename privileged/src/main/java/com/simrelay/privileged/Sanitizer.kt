@@ -41,9 +41,23 @@ object Sanitizer {
      * Chiave stabile non reversibile per identificare una SIM tra riavvii e cambi di
      * subscriptionId. Derivata dall'ICCID ma senza esporlo.
      */
-    fun stableKey(iccid: String?, fallback: String): String {
+    fun stableKey(iccid: String?, fallback: String, secret: ByteArray? = null): String {
         val src = if (!iccid.isNullOrBlank()) "iccid:$iccid" else "fallback:$fallback"
-        val digest = MessageDigest.getInstance("SHA-256").digest(src.toByteArray())
+        return keyedHash(src, secret)
+    }
+
+    /**
+     * HMAC-SHA256 con segreto per installazione (troncato a 64 bit) oppure SHA-256 se il segreto
+     * manca. Con l'HMAC l'impronta non è invertibile senza il segreto, che resta sul dispositivo.
+     */
+    fun keyedHash(value: String, secret: ByteArray?): String {
+        val digest = if (secret != null && secret.isNotEmpty()) {
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+            mac.init(javax.crypto.spec.SecretKeySpec(secret, "HmacSHA256"))
+            mac.doFinal(value.toByteArray())
+        } else {
+            MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+        }
         return digest.take(8).joinToString("") { "%02x".format(it) }
     }
 }

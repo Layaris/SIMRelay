@@ -18,6 +18,11 @@ data class CycleConfig(
     val repeatMinutes: Int = 0,
     /** true = setAlarmClock (massima affidabilità, icona sveglia); false = setExactAndAllowWhileIdle. */
     val useAlarmClock: Boolean = false,
+    /**
+     * Mantiene spente le SIM gestite fuori dai cicli: dopo un riavvio vengono rispente se
+     * risultano accese (l'alimentazione SIM, per esempio, non sopravvive al riavvio).
+     */
+    val keepManagedOff: Boolean = true,
 ) {
     fun toJson(): String = JSONObject()
         .put("simKeys", JSONArray(simKeys))
@@ -27,6 +32,7 @@ data class CycleConfig(
         .put("retries", retries)
         .put("repeatMinutes", repeatMinutes)
         .put("useAlarmClock", useAlarmClock)
+        .put("keepManagedOff", keepManagedOff)
         .toString()
 
     /** Durata massima teorica di una singola SIM (usata dal watchdog). */
@@ -47,6 +53,7 @@ data class CycleConfig(
                     retries = o.optInt("retries", 1),
                     repeatMinutes = o.optInt("repeatMinutes", 0),
                     useAlarmClock = o.optBoolean("useAlarmClock", false),
+                    keepManagedOff = o.optBoolean("keepManagedOff", true),
                 )
             }.getOrNull()
         }
@@ -82,7 +89,7 @@ data class SimCycleResult(
 
 /**
  * Stato persistente del ciclo. Viene scritto PRIMA di ogni azione sulla SIM, così un
- * riavvio o la terminazione del processo lasciano sempre traccia della SIM accesa da noi.
+ * riavvio o la terminazione del processo lasciano sempre traccia delle SIM accese da noi.
  */
 data class CycleState(
     val id: Long,
@@ -91,25 +98,30 @@ data class CycleState(
     val config: CycleConfig,
     val currentIndex: Int = 0,
     val phase: String = "avvio",
-    /** SIM attualmente accesa dal ciclo (da spegnere in caso di recupero). */
-    val enabledByUsKey: String? = null,
+    /**
+     * SIM accese dal ciclo e NON ancora verificate come spente. Una chiave viene rimossa solo
+     * dopo la verifica del proprio spegnimento; il watchdog resta armato finché l'insieme non è
+     * vuoto. (In precedenza si tracciava una sola SIM: lo spegnimento verificato di una seconda
+     * SIM cancellava traccia e watchdog della prima.)
+     */
+    val leftOnKeys: List<String> = emptyList(),
     val enabledAt: Long? = null,
     val results: List<SimCycleResult> = emptyList(),
     val finishedAt: Long? = null,
     val outcome: String? = null,
-    /** Tentativi del watchdog di spegnere una SIM rimasta accesa dopo la fine del ciclo. */
+    /** Tentativi di recupero (spegnimento) non riusciti, per la cadenza del watchdog. */
     val safetyAttempts: Int = 0,
 ) {
     val finished get() = finishedAt != null
 
-    /** Ciclo interrotto oppure terminato lasciando accesa una SIM attivata dal ciclo. */
-    val needsRecovery get() = !finished || enabledByUsKey != null
+    /** Ciclo interrotto oppure terminato lasciando accese SIM attivate dal ciclo. */
+    val needsRecovery get() = !finished || leftOnKeys.isNotEmpty()
 
     fun toJson(): String = JSONObject()
         .put("id", id).put("trigger", trigger).put("startedAt", startedAt)
         .put("config", JSONObject(config.toJson()))
         .put("currentIndex", currentIndex).put("phase", phase)
-        .put("enabledByUsKey", enabledByUsKey).put("enabledAt", enabledAt)
+        .put("leftOnKeys", JSONArray(leftOnKeys)).put("enabledAt", enabledAt)
         .put("results", JSONArray(results.map { it.toJson() }))
         .put("finishedAt", finishedAt).put("outcome", outcome)
         .put("safetyAttempts", safetyAttempts)
@@ -120,11 +132,15 @@ data class CycleState(
             runCatching {
                 val o = JSONObject(it)
                 val res = o.optJSONArray("results") ?: JSONArray()
+                val keys = mutableListOf<String>()
+                o.optJSONArray("leftOnKeys")?.let { arr -> for (i in 0 until arr.length()) keys += arr.getString(i) }
+                // Compatibilità con il formato precedente (una sola chiave)
+                if (o.has("enabledByUsKey") && !o.isNull("enabledByUsKey")) keys += o.getString("enabledByUsKey")
                 CycleState(
                     id = o.getLong("id"), trigger = o.optString("trigger"), startedAt = o.getLong("startedAt"),
                     config = CycleConfig.fromJson(o.getJSONObject("config").toString())!!,
                     currentIndex = o.optInt("currentIndex"), phase = o.optString("phase"),
-                    enabledByUsKey = if (o.isNull("enabledByUsKey")) null else o.optString("enabledByUsKey"),
+                    leftOnKeys = keys.distinct(),
                     enabledAt = if (o.isNull("enabledAt")) null else o.optLong("enabledAt"),
                     results = (0 until res.length()).map { i -> SimCycleResult.fromJson(res.getJSONObject(i)) },
                     finishedAt = if (o.isNull("finishedAt")) null else o.optLong("finishedAt"),

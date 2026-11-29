@@ -52,6 +52,8 @@ class PrivilegedClient private constructor(private val appContext: Context) {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             if (binder != null && binder.pingBinder()) {
                 val s = IPrivilegedService.Stub.asInterface(binder)
+                // Chiavi stabili delle SIM calcolate come HMAC con il segreto di questa installazione
+                runCatching { s.setKeySecret(InstallSecret.hex(appContext)) }
                 service = s
                 pending?.complete(s)
             }

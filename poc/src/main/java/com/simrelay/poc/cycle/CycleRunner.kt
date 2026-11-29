@@ -42,6 +42,12 @@ class CycleRunner(
     }
 
     suspend fun run(config: CycleConfig, trigger: String): CycleState {
+        // Mai sovrascrivere uno stato con SIM ancora da spegnere: si perderebbe la traccia.
+        CycleState.fromJson(prefs.cycleStateJson)?.takeIf { it.needsRecovery }?.let { pending ->
+            EventLog.log("cycle", "Ciclo non avviato ($trigger): recupero in sospeso per ${pending.leftOnKeys.size} SIM")
+            scheduleRetry(pending.safetyAttempts)
+            return pending
+        }
         val start = AppClock.now()
         save(CycleState(id = start, trigger = trigger, startedAt = start, config = config))
         val battery = batteryLevel()
@@ -70,15 +76,30 @@ class CycleRunner(
             save(state!!.copy(results = state!!.results + result))
         }
 
-        // Verifica finale: tutte le SIM selezionate ancora presenti devono risultare disattivate
-        val present = runCatching { sim.subscriptions().subscriptions.map { it.key }.toSet() }.getOrDefault(emptySet())
+        // Verifica finale: ogni SIM gestita presente deve risultare disattivata. Se l'elenco non è
+        // leggibile, nessuna SIM è considerata verificata (mai "tutte disattivate" per ipotesi).
+        val present = try {
+            sim.subscriptions().subscriptions.map { it.key }.toSet()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
         val notOff = mutableListOf<String>()
-        for (key in config.simKeys.filter { it in present }) {
+        for (key in config.simKeys) {
+            if (present != null && key !in present) continue // SIM non presente: non può essere accesa
             val v = sim.waitFor(Target.DISABLED, key, config.method, 10_000)
             if (!v.verified) notOff += key
         }
-        val outcome = if (notOff.isEmpty()) "completato: tutte le SIM gestite risultano disattivate"
-        else "completato con anomalie: ${notOff.size} SIM non verificate come disattivate"
+        if (notOff.isNotEmpty()) {
+            save(state!!.copy(leftOnKeys = (state!!.leftOnKeys + notOff).distinct()))
+            scheduleRetry(0)
+        }
+        val outcome = when {
+            present == null -> "completato: verifica finale NON possibile (stato SIM non leggibile)"
+            notOff.isEmpty() -> "completato: tutte le SIM gestite risultano disattivate"
+            else -> "completato con anomalie: ${notOff.size} SIM non verificate come disattivate"
+        }
         return finish(outcome, notifyReport = true)
     }
 
@@ -86,7 +107,8 @@ class CycleRunner(
         val sub = sim.findByKey(key)
             ?: return SimCycleResult(key, key, error = "SIM non trovata (rimossa o profilo non accessibile)")
         var result = SimCycleResult(key, sub.label)
-        val slotHint = sub.slotIndex.takeIf { it >= 0 }
+        val slotHint = sub.slotIndex.takeIf { it >= 0 } ?: prefs.lastSlot(key)
+        val method = sim.resolve(sub, config.method)
         onProgress("${sub.label}: attivazione")
 
         var registeredAt: Long? = null
@@ -96,16 +118,17 @@ class CycleRunner(
             result = result.copy(attempts = attempt)
             val enableStart = AppClock.now()
             // Persistenza PRIMA dell'azione + watchdog
-            save(state!!.copy(phase = "attivazione ${sub.label}", enabledByUsKey = key, enabledAt = enableStart))
+            save(state!!.copy(phase = "attivazione ${sub.label}",
+                leftOnKeys = (state!!.leftOnKeys + key).distinct(), enabledAt = enableStart))
             AlarmScheduler.scheduleSafety(context, enableStart + config.maxPerSimMs())
 
-            val op = sim.setEnabled(sub, true, config.method)
+            val op = sim.setEnabled(sub, true, method)
             if (!op.ok) {
                 result = result.copy(error = "attivazione: ${op.error}")
                 continue
             }
             val timeout = config.registrationTimeoutSec * 1000L
-            val active = sim.waitFor(Target.ACTIVE, key, config.method, timeout, slotHint)
+            val active = sim.waitFor(Target.ACTIVE, key, method, timeout, slotHint)
             result = result.copy(activated = active.verified)
             if (!active.verified) {
                 result = result.copy(error = "attivazione non verificata: ${active.summary()}")
@@ -114,7 +137,7 @@ class CycleRunner(
             }
             onProgress("${sub.label}: attesa registrazione rete")
             val remaining = (enableStart + timeout - AppClock.now()).coerceAtLeast(15_000)
-            val reg = sim.waitFor(Target.REGISTERED, key, config.method, remaining, slotHint)
+            val reg = sim.waitFor(Target.REGISTERED, key, method, remaining, slotHint)
             if (reg.verified) {
                 registeredAt = AppClock.now()
                 result = result.copy(
@@ -147,18 +170,30 @@ class CycleRunner(
         return result.copy(disabledVerified = off, smsReceived = sms)
     }
 
-    /** Spegne e verifica; un secondo tentativo se la prima verifica fallisce. */
-    private suspend fun disableAndVerify(key: String, method: ControlMethod, slotHint: Int?): Boolean {
+    /**
+     * Spegne e verifica; un secondo tentativo se la prima verifica fallisce (in AUTO con il metodo
+     * alternativo). La chiave lascia l'insieme delle SIM accese SOLO dopo la propria verifica; il
+     * watchdog viene annullato solo quando l'insieme è vuoto.
+     */
+    private suspend fun disableAndVerify(key: String, requested: ControlMethod, slotHint: Int?): Boolean {
+        var tried: ControlMethod? = null
         repeat(2) { attempt ->
             val sub = sim.findByKey(key)
+            val hint = slotHint?.takeIf { it >= 0 } ?: sub?.slotIndex?.takeIf { it >= 0 } ?: prefs.lastSlot(key)
+            var method = requested
             if (sub != null) {
+                method = if (attempt == 0 || requested != ControlMethod.AUTO) sim.resolve(sub, requested)
+                else sim.alternative(sub, tried ?: sim.resolve(sub, requested)) ?: sim.resolve(sub, requested)
+                tried = method
                 val op = sim.setEnabled(sub, false, method)
-                if (!op.ok) EventLog.log("cycle", "Disattivazione tentativo ${attempt + 1} fallita: ${op.error}")
+                if (!op.ok) EventLog.log("cycle", "Disattivazione tentativo ${attempt + 1} (${method.label}) fallita: ${op.error}")
             }
-            val v = sim.waitFor(Target.DISABLED, key, method, 60_000, slotHint ?: sub?.slotIndex)
+            val v = sim.waitFor(Target.DISABLED, key, method, 60_000, hint)
             if (v.verified) {
-                save(state!!.copy(enabledByUsKey = null, enabledAt = null))
-                AlarmScheduler.cancelSafety(context)
+                if (sub != null && method != ControlMethod.AUTO) sim.rememberOffMethod(key, method)
+                val remaining = state!!.leftOnKeys - key
+                save(state!!.copy(leftOnKeys = remaining, enabledAt = if (remaining.isEmpty()) null else state!!.enabledAt))
+                if (remaining.isEmpty()) AlarmScheduler.cancelSafety(context)
                 return true
             }
         }
@@ -204,61 +239,59 @@ class CycleRunner(
     private fun yn(b: Boolean) = if (b) "sì" else "no"
 
     /**
-     * Ciclo terminato ma una SIM non è stata verificata come spenta: nuovo tentativo, con
-     * watchdog ripianificato ogni 15 minuti fino a [MAX_SAFETY_ATTEMPTS] tentativi.
-     */
-    private suspend fun retryLeftOn(s: CycleState, key: String, reason: String): String {
-        val attempt = s.safetyAttempts + 1
-        EventLog.log("recover", "SIM rimasta accesa dopo il ciclo: tentativo di spegnimento $attempt ($reason)")
-        if (!awaitEngine(60_000)) {
-            save(s.copy(safetyAttempts = attempt))
-            if (attempt < MAX_SAFETY_ATTEMPTS) AlarmScheduler.scheduleSafety(context, AppClock.now() + SAFETY_RETRY_MS)
-            return "motore non disponibile: nuovo tentativo pianificato"
-        }
-        val ok = disableAndVerify(key, s.config.method, null)
-        if (ok) {
-            EventLog.log("recover", "SIM rimasta accesa ora spenta e verificata")
-            return "SIM spenta in sicurezza"
-        }
-        save(state!!.copy(safetyAttempts = attempt))
-        if (attempt < MAX_SAFETY_ATTEMPTS) {
-            AlarmScheduler.scheduleSafety(context, AppClock.now() + SAFETY_RETRY_MS)
-        } else {
-            Notifier.alert(context, Notifier.ID_ENGINE, "SIM ancora accesa",
-                "Dopo $attempt tentativi una SIM risulta ancora attiva. Spegnila dal SIM Manager e controlla la diagnostica.")
-        }
-        return "spegnimento non verificato (tentativo $attempt)"
-    }
-
-    companion object {
-        const val MAX_SAFETY_ATTEMPTS = 8
-        const val SAFETY_RETRY_MS = 15 * 60_000L
-    }
-
-    /**
-     * Recupero dopo interruzione (crash, force-stop, riavvio): non riprende il ciclo, ma
-     * spegne in sicurezza la SIM eventualmente lasciata accesa e chiude lo stato.
+     * Recupero (watchdog, riavvio, crash, force-stop, motore tornato disponibile): spegne in
+     * sicurezza TUTTE le SIM lasciate accese e chiude lo stato. Finché resta una SIM accesa
+     * ripianifica un nuovo tentativo: ogni 15 minuti per 8 volte, poi ogni ora (mai abbandonato).
      */
     suspend fun recover(reason: String): String {
         val s = CycleState.fromJson(prefs.cycleStateJson) ?: return "nessun ciclo da recuperare"
         if (!s.needsRecovery) return "ultimo ciclo già terminato"
         state = s
-        val key = s.enabledByUsKey
-        if (s.finished && key != null) return retryLeftOn(s, key, reason)
-        EventLog.log("recover", "Recupero ciclo interrotto ($reason), fase: ${s.phase}")
-        if (key == null) {
+        EventLog.log("recover", "Recupero ($reason): ${s.leftOnKeys.size} SIM da spegnere, ciclo ${if (s.finished) "terminato" else "interrotto in fase ${s.phase}"}")
+        if (s.leftOnKeys.isEmpty()) {
             finish("interrotto ($reason) — nessuna SIM lasciata accesa dal ciclo")
             return "chiuso senza azioni"
         }
-        if (!awaitEngine(5 * 60_000)) {
-            Notifier.alert(context, Notifier.ID_ENGINE, "SIM forse rimasta attiva",
-                "Un ciclo è stato interrotto con una SIM accesa e Shizuku non è attivo. " +
-                    "Riavvia Shizuku dall'app per completare lo spegnimento in sicurezza.")
-            return "motore non disponibile: recupero rimandato"
+        if (!awaitEngine(ENGINE_WAIT_MS)) {
+            val attempt = s.safetyAttempts + 1
+            save(s.copy(safetyAttempts = attempt))
+            scheduleRetry(attempt)
+            if (attempt == 1 || attempt == MAX_FAST_ATTEMPTS) Notifier.alert(context, Notifier.ID_ENGINE, "SIM forse rimasta attiva",
+                "Un ciclo ha lasciato ${s.leftOnKeys.size} SIM accesa/e e Shizuku non è attivo. Riavvia Shizuku: " +
+                    "lo spegnimento verrà completato automaticamente.")
+            return "motore non disponibile: nuovo tentativo pianificato"
         }
-        val ok = disableAndVerify(key, s.config.method, null)
-        finish("interrotto ($reason) — SIM accesa dal ciclo ${if (ok) "spenta e verificata" else "NON verificata come spenta"}",
-            notifyReport = true)
-        return if (ok) "SIM spenta in sicurezza" else "spegnimento non verificato"
+        val stillOn = mutableListOf<String>()
+        for (key in s.leftOnKeys) if (!disableAndVerify(key, s.config.method, null)) stillOn += key
+        if (!state!!.finished) {
+            finish("interrotto ($reason) — SIM accese dal ciclo: ${s.leftOnKeys.size}, spente e verificate: ${s.leftOnKeys.size - stillOn.size}",
+                notifyReport = true)
+        }
+        if (stillOn.isEmpty()) {
+            save(state!!.copy(safetyAttempts = 0))
+            AlarmScheduler.cancelSafety(context)
+            EventLog.log("recover", "Tutte le SIM lasciate accese ora spente e verificate")
+            return "SIM spente in sicurezza"
+        }
+        val attempt = state!!.safetyAttempts + 1
+        save(state!!.copy(safetyAttempts = attempt))
+        scheduleRetry(attempt)
+        if (attempt == MAX_FAST_ATTEMPTS) Notifier.alert(context, Notifier.ID_ENGINE, "SIM ancora accesa",
+            "Dopo $attempt tentativi ${stillOn.size} SIM risultano ancora attive. Nuovi tentativi ogni ora; " +
+                "spegnile dal SIM Manager se necessario e controlla la diagnostica.")
+        return "spegnimento non verificato per ${stillOn.size} SIM (tentativo $attempt)"
+    }
+
+    /** Watchdog: 15 minuti per i primi [MAX_FAST_ATTEMPTS] tentativi, poi ogni ora. */
+    private fun scheduleRetry(attempt: Int) {
+        val delay = if (attempt < MAX_FAST_ATTEMPTS) SAFETY_RETRY_MS else SAFETY_RETRY_SLOW_MS
+        AlarmScheduler.scheduleSafety(context, AppClock.now() + delay)
+    }
+
+    companion object {
+        const val MAX_FAST_ATTEMPTS = 8
+        const val SAFETY_RETRY_MS = 15 * 60_000L
+        const val SAFETY_RETRY_SLOW_MS = 60 * 60_000L
+        const val ENGINE_WAIT_MS = 60_000L
     }
 }

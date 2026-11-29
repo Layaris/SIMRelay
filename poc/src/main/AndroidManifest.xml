@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Visibilità dell'app Shizuku (Android 11+): senza, a Shizuku spento risulterebbe "non installato" -->
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
+
     <!-- L'app non ha senso senza telefonia (modem + SIM) -->
     <uses-feature android:name="android.hardware.telephony" android:required="true" />
 

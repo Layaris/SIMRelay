@@ -30,9 +30,33 @@ class PrivilegedService : IPrivilegedService.Stub() {
     // questo e lo stesso server Shizuku) le restrizioni non vengono applicate dal runtime.
     // Rimossa HiddenApiBypass: ~2 s di inizializzazione e accessi non sicuri al class loader.
 
-    private val isub by lazy { Hidden.asInterface(SystemCalls.ISUB, "isub") }
-    private val telephony by lazy { Hidden.asInterface(SystemCalls.ITELEPHONY, "phone") }
-    private val euicc by lazy { Hidden.asInterface(SystemCalls.IEUICC, "econtroller") }
+    // Proxy dei servizi di telefonia, riacquisiti quando il binder muore: se il processo
+    // com.android.phone si riavvia (osservato sull'emulatore) i proxy in cache restano morti e
+    // ogni chiamata fallirebbe con DeadObjectException mentre il motore risulta "pronto".
+    @Volatile private var isubCache: Any? = null
+    @Volatile private var telephonyCache: Any? = null
+    @Volatile private var euiccCache: Any? = null
+
+    private fun alive(proxy: Any?): Boolean = (proxy as? android.os.IInterface)?.asBinder()?.isBinderAlive == true
+
+    private val isub: Any get() = isubCache.takeIf(::alive)
+        ?: Hidden.asInterface(SystemCalls.ISUB, "isub").also { isubCache = it }
+    private val telephony: Any get() = telephonyCache.takeIf(::alive)
+        ?: Hidden.asInterface(SystemCalls.ITELEPHONY, "phone").also { telephonyCache = it }
+    private val euicc: Any get() = euiccCache.takeIf(::alive)
+        ?: Hidden.asInterface(SystemCalls.IEUICC, "econtroller").also { euiccCache = it }
+
+    private fun dropCaches() {
+        isubCache = null; telephonyCache = null; euiccCache = null
+    }
+
+    /** Segreto per installazione (impostato dall'app) per le chiavi stabili HMAC. */
+    @Volatile private var keySecret: ByteArray? = null
+
+    override fun setKeySecret(secretHex: String?) {
+        keySecret = secretHex?.takeIf { it.length >= 32 && it.all { c -> c.isDigit() || c in 'a'..'f' } }
+            ?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
+    }
 
     override fun destroy() {
         exitProcess(0)
@@ -90,7 +114,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
         val id = subId(info)
         val o = JSONObject()
         o.put("subId", id)
-        o.put("key", Sanitizer.stableKey(iccid, "sub:$id"))
+        o.put("key", Sanitizer.stableKey(iccid, "sub:$id", keySecret))
         o.put("hasIccid", !iccid.isNullOrBlank())
         o.put("slotIndex", Hidden.getter(info, "getSimSlotIndex"))
         o.put("displayName", Hidden.getter(info, "getDisplayName")?.toString())
@@ -362,7 +386,13 @@ class PrivilegedService : IPrivilegedService.Stub() {
     }
 
     private inline fun guard(block: () -> JSONObject): String = try {
-        block().toString()
+        try {
+            block().toString()
+        } catch (dead: android.os.DeadObjectException) {
+            // Servizio di sistema riavviato: nuovi proxy e un secondo tentativo
+            dropCaches()
+            block().toString()
+        }
     } catch (t: Throwable) {
         JSONObject().put("ok", false)
             .put("error", "${t.javaClass.simpleName}: ${t.message?.let(Sanitizer::sanitize)}")

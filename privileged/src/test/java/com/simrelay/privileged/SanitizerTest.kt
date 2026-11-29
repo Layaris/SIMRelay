@@ -32,4 +32,13 @@ class SanitizerTest {
         assertFalse(a.contains("8939"))
         assertNotEquals(a, Sanitizer.stableKey(null, "sub:1"))
     }
+
+    @Test fun keyedHashDependsOnInstallSecret() {
+        val s1 = ByteArray(32) { 1 }
+        val s2 = ByteArray(32) { 2 }
+        val k1 = Sanitizer.stableKey("8939104520001234567", "x", s1)
+        assertEquals(k1, Sanitizer.stableKey("8939104520001234567", "y", s1))
+        assertNotEquals("segreti diversi → chiavi diverse", k1, Sanitizer.stableKey("8939104520001234567", "x", s2))
+        assertNotEquals("HMAC diverso dall'hash semplice", k1, Sanitizer.stableKey("8939104520001234567", "x"))
+    }
 }

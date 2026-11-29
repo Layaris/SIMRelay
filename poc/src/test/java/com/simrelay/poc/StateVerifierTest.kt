@@ -54,6 +54,11 @@ class StateVerifierTest {
         assertFalse(v.verified)
     }
 
+    @Test fun readErrorIsNeverVerified() {
+        val v = StateVerifier.evaluate(Target.DISABLED, Observation(null, null, readError = "DeadObjectException"), ControlMethod.SIM_POWER)
+        assertFalse(v.verified)
+    }
+
     @Test fun uiccFlagUnknownIsNotVerified() {
         val v = StateVerifier.evaluate(Target.DISABLED, Observation(sub(false, null), ss(false)), ControlMethod.UICC_APPS)
         assertFalse(v.verified)

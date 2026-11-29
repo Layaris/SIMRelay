@@ -51,4 +51,10 @@ interface IPrivilegedService {
 
     /** Stato modalità aereo. */
     String getAirplaneMode() = 11;
+
+    /**
+     * Segreto per installazione (esadecimale) usato per calcolare le chiavi stabili delle SIM
+     * come HMAC dell'ICCID: senza segreto un hash dell'ICCID è invertibile per forza bruta.
+     */
+    void setKeySecret(String secretHex) = 12;
 }

@@ -105,7 +105,7 @@ class CycleRunnerTest {
         assertTrue("durata ≥ 2 × 10 min", testScheduler.currentTime >= 20 * 60_000)
         val persisted = CycleState.fromJson(Prefs(app).cycleStateJson)!!
         assertTrue(persisted.finished)
-        assertNull(persisted.enabledByUsKey)
+        assertTrue(persisted.leftOnKeys.isEmpty())
         assertFalse("watchdog annullato dopo spegnimento verificato", safetyAlarmPending())
     }
 
@@ -135,26 +135,90 @@ class CycleRunnerTest {
 
         assertFalse(st.results[0].disabledVerified)
         assertTrue(st.outcome!!.contains("anomalie"))
-        assertEquals("la SIM accesa resta tracciata per il recupero", stuck.key, st.enabledByUsKey)
+        assertEquals("la SIM accesa resta tracciata per il recupero", listOf(stuck.key), st.leftOnKeys)
         assertTrue(st.needsRecovery)
         assertTrue("watchdog ancora pianificato", safetyAlarmPending())
 
         // Il watchdog riprova: questa volta il dispositivo obbedisce.
         stuck.ignoreDisable = false
-        assertEquals("SIM spenta in sicurezza", e.runner.recover("watchdog"))
+        assertEquals("SIM spente in sicurezza", e.runner.recover("watchdog"))
         assertFalse(stuck.active)
         assertFalse(CycleState.fromJson(Prefs(app).cycleStateJson)!!.needsRecovery)
     }
 
     @Test
-    fun watchdogGivesUpAfterMaxAttempts() = runTest {
+    fun watchdogNeverGivesUpWhileASimIsLeftOn() = runTest {
         val stuck = physical(1, 0).apply { ignoreDisable = true }
         val e = env(stuck)
         e.runner.run(CycleConfig(listOf(stuck.key), holdMinutes = 1), "test")
-        repeat(CycleRunner.MAX_SAFETY_ATTEMPTS) { e.runner.recover("watchdog") }
+        repeat(CycleRunner.MAX_FAST_ATTEMPTS + 2) { e.runner.recover("watchdog") }
         val st = CycleState.fromJson(Prefs(app).cycleStateJson)!!
-        assertEquals(CycleRunner.MAX_SAFETY_ATTEMPTS, st.safetyAttempts)
+        assertEquals(CycleRunner.MAX_FAST_ATTEMPTS + 2, st.safetyAttempts)
         assertTrue(stuck.active)
+        assertTrue("dopo i tentativi rapidi il watchdog continua (ogni ora)", safetyAlarmPending())
+    }
+
+    @Test
+    fun twoSimsLeftOnAreBothTrackedUntilEachIsVerifiedOff() = runTest {
+        // Bug trovato in revisione: lo spegnimento verificato della SIM B cancellava traccia e
+        // watchdog della SIM A rimasta accesa.
+        val a = physical(1, 0).apply { ignoreDisable = true }
+        val b = physical(2, 1)
+        val e = env(a, b)
+        val st = e.runner.run(CycleConfig(listOf(a.key, b.key), holdMinutes = 1), "test")
+        assertFalse(st.results[0].disabledVerified)
+        assertTrue(st.results[1].disabledVerified)
+        assertEquals(listOf(a.key), st.leftOnKeys)
+        assertTrue("watchdog ancora armato per la SIM A", safetyAlarmPending())
+
+        a.ignoreDisable = false
+        assertEquals("SIM spente in sicurezza", e.runner.recover("watchdog"))
+        assertFalse(a.active || b.active)
+        assertFalse(safetyAlarmPending())
+    }
+
+    @Test
+    fun newCycleDoesNotOverwritePendingRecovery() = runTest {
+        // Bug trovato in revisione: un nuovo ciclo cancellava lo stato con la SIM da spegnere.
+        val s1 = physical(1, 0).apply { uiccEnabled = true; activeSince = 0 }
+        val e = env(s1, ready = { false })
+        val pending = CycleState(1, "test", base, CycleConfig(listOf(s1.key)), leftOnKeys = listOf(s1.key),
+            finishedAt = base, outcome = "anomalie")
+        Prefs(app).cycleStateJson = pending.toJson()
+
+        val st = e.runner.run(CycleConfig(listOf(s1.key)), "pianificato")
+        assertEquals(pending.id, st.id)
+        assertEquals(listOf(s1.key), CycleState.fromJson(Prefs(app).cycleStateJson)!!.leftOnKeys)
+        assertTrue(e.fake.calls.isEmpty())
+        assertTrue("nuovo tentativo di recupero pianificato", safetyAlarmPending())
+    }
+
+    @Test
+    fun unreadableStateIsNeverTreatedAsDisabled() = runTest {
+        // Bug trovato in revisione: una lettura fallita produceva un'osservazione vuota che
+        // superava i controlli di "spenta" e cancellava il watchdog.
+        val s1 = physical(1, 0).apply { uiccEnabled = true; activeSince = 0 }
+        val e = env(s1)
+        e.fake.failReads = true
+        val v = e.sim.waitFor(Target.DISABLED, s1.key, ControlMethod.AUTO, 20_000)
+        assertFalse(v.summary(), v.verified)
+        assertTrue(v.summary().contains("lettura"))
+    }
+
+    @Test
+    fun autoFallsBackToAlternativeMethodAndRemembersIt() = runTest {
+        // Modem che dichiara il supporto ma ignora il flag UICC: in AUTO il secondo tentativo
+        // usa l'alimentazione SIM; il metodo viene ricordato per i cicli successivi.
+        val s1 = physical(1, 0).apply { uiccEnabled = true; activeSince = 0; uiccIgnored = true }
+        val e = env(s1)
+        val first = e.runner.run(CycleConfig(listOf(s1.key), holdMinutes = 1), "test")
+        assertTrue(first.results[0].toString(), first.results[0].disabledVerified)
+        assertEquals(listOf("uicc:1:true", "uicc:1:false", "power:0:0"), e.fake.calls)
+
+        e.fake.calls.clear()
+        val second = e.runner.run(CycleConfig(listOf(s1.key), holdMinutes = 1), "test")
+        assertTrue(second.results[0].toString(), second.results[0].registered && second.results[0].disabledVerified)
+        assertEquals("riaccesa con lo stesso metodo con cui era stata spenta", listOf("power:0:1", "power:0:0"), e.fake.calls)
     }
 
     @Test
@@ -194,10 +258,10 @@ class CycleRunnerTest {
         val s1 = physical(1, 0).apply { uiccEnabled = true; activeSince = 0 }
         val e = env(s1)
         val crashed = CycleState(id = 1, trigger = "test", startedAt = base, config = CycleConfig(listOf(s1.key)),
-            phase = "permanenza", enabledByUsKey = s1.key, enabledAt = base)
+            phase = "permanenza", leftOnKeys = listOf(s1.key), enabledAt = base)
         Prefs(app).cycleStateJson = crashed.toJson()
 
-        assertEquals("SIM spenta in sicurezza", e.runner.recover("riavvio"))
+        assertEquals("SIM spente in sicurezza", e.runner.recover("riavvio"))
         assertFalse(s1.active)
         val st = CycleState.fromJson(Prefs(app).cycleStateJson)!!
         assertTrue(st.finished)
@@ -210,9 +274,10 @@ class CycleRunnerTest {
         val s1 = physical(1, 0).apply { uiccEnabled = true }
         val e = env(s1, ready = { false })
         Prefs(app).cycleStateJson = CycleState(1, "test", base, CycleConfig(listOf(s1.key)),
-            enabledByUsKey = s1.key).toJson()
+            leftOnKeys = listOf(s1.key)).toJson()
 
-        assertTrue(e.runner.recover("riavvio").contains("rimandato"))
+        assertTrue(e.runner.recover("riavvio").contains("nuovo tentativo"))
+        assertTrue("watchdog riarmato", safetyAlarmPending())
         assertTrue(CycleState.fromJson(Prefs(app).cycleStateJson)!!.needsRecovery)
         assertTrue(s1.active)
     }
@@ -255,7 +320,7 @@ class CycleRunnerTest {
         assertTrue("seconda SIM mai toccata", e.fake.calls.none { it.startsWith("uicc:2") })
         val st = CycleState.fromJson(Prefs(app).cycleStateJson)!!
         assertFalse(st.finished)
-        assertNull(st.enabledByUsKey)
+        assertTrue(st.leftOnKeys.isEmpty())
         assertEquals("chiuso senza azioni", e.runner.recover("riavvio servizio"))
         assertFalse(CycleState.fromJson(Prefs(app).cycleStateJson)!!.needsRecovery)
     }

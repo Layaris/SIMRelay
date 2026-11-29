@@ -65,10 +65,14 @@ data class ServiceStateSnapshot(
     val subIdForSlot: Int?,
     val signalLevel: Int?,
 ) {
-    /** Registrata su rete cellulare (trasporto WWAN, CS o PS). */
+    /**
+     * Registrata su rete cellulare (trasporto WWAN, CS o PS). Si usano le informazioni di
+     * registrazione per trasporto: dataState può risultare IN_SERVICE anche con la sola
+     * registrazione IWLAN (chiamate Wi-Fi), che non è registrazione cellulare.
+     */
     val registeredCellular: Boolean
-        get() = nri.any { it.transport == TRANSPORT_WWAN && it.registered == true } ||
-            voiceState == STATE_IN_SERVICE || dataState == STATE_IN_SERVICE
+        get() = if (nri.isNotEmpty()) nri.any { it.transport == TRANSPORT_WWAN && it.registered == true }
+        else voiceState == STATE_IN_SERVICE
 
     /** Il modem sta cercando la rete per questo slot. */
     val searchingCellular: Boolean

@@ -29,11 +29,16 @@ enum class Target(val label: String) {
     DISABLED("disattivata"),
 }
 
-/** Osservazione dello stato reale in un istante. */
+/**
+ * Osservazione dello stato reale in un istante.
+ * [readError] non nullo = lettura fallita (servizio privilegiato non raggiungibile, binder morto,
+ * risposta di errore): in quel caso non si può dedurre nulla.
+ */
 data class Observation(
     val sub: SubscriptionSnapshot?,
     val serviceState: ServiceStateSnapshot?,
     val time: Long = com.simrelay.poc.core.AppClock.now(),
+    val readError: String? = null,
 )
 
 /**
@@ -60,6 +65,11 @@ data class Verdict(val target: Target, val verified: Boolean, val checks: List<C
 object StateVerifier {
 
     fun evaluate(target: Target, obs: Observation, method: ControlMethod): Verdict {
+        // Una lettura fallita non è mai una prova: in precedenza Observation(null, null)
+        // soddisfaceva tutti i controlli di "spenta" e cancellava il watchdog.
+        if (obs.readError != null) {
+            return Verdict(target, false, listOf(Check("lettura dello stato", false, obs.readError)))
+        }
         val sub = obs.sub
         val ss = obs.serviceState
         val checks = mutableListOf<Check>()

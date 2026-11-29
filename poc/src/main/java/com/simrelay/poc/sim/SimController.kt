@@ -41,13 +41,33 @@ class SimController(
 
     private suspend fun svc() = serviceProvider()
 
-    /** Risolve il metodo AUTO in base al tipo di SIM e alle capacità del modem. */
+    /**
+     * Risolve il metodo AUTO. Priorità: il metodo con cui la SIM è stata spenta l'ultima volta
+     * (una SIM spenta via alimentazione si riaccende solo via alimentazione), poi tipo di SIM e
+     * capacità del modem.
+     */
     fun resolve(sub: SubscriptionSnapshot, method: ControlMethod): ControlMethod = when {
         method != ControlMethod.AUTO -> method
-        sub.isEmbedded -> ControlMethod.ESIM_SWITCH
-        canDisablePhysical == false -> ControlMethod.SIM_POWER
-        else -> ControlMethod.UICC_APPS
+        else -> prefs.offMethod(sub.key)
+            ?.let { runCatching { ControlMethod.valueOf(it) }.getOrNull() }
+            ?.takeIf { it != ControlMethod.AUTO && (it != ControlMethod.ESIM_SWITCH || sub.isEmbedded) }
+            ?: when {
+                sub.isEmbedded -> ControlMethod.ESIM_SWITCH
+                canDisablePhysical == false -> ControlMethod.SIM_POWER
+                else -> ControlMethod.UICC_APPS
+            }
     }
+
+    /** Metodo alternativo da provare in AUTO quando il primo non è verificato (null = nessuno). */
+    fun alternative(sub: SubscriptionSnapshot, tried: ControlMethod): ControlMethod? = when {
+        sub.isEmbedded -> if (tried == ControlMethod.ESIM_SWITCH) ControlMethod.UICC_APPS else null
+        tried == ControlMethod.UICC_APPS -> ControlMethod.SIM_POWER
+        tried == ControlMethod.SIM_POWER -> ControlMethod.UICC_APPS
+        else -> null
+    }
+
+    /** Registra il metodo che ha spento (verificato) la SIM, per riaccenderla con lo stesso. */
+    fun rememberOffMethod(key: String, method: ControlMethod) = prefs.rememberOffMethod(key, method.name)
 
     suspend fun subscriptions(): SubscriptionsResult = withContext(io) {
         val res = SimJson.parseSubscriptions(svc().subscriptions)
@@ -139,10 +159,24 @@ class SimController(
         }.getOrDefault(0)
     }
 
-    suspend fun observe(key: String, slotHint: Int?): Observation {
-        val sub = findByKey(key)
-        val slot = sub?.slotIndex?.takeIf { it >= 0 } ?: slotHint ?: prefs.lastSlot(key)
-        return Observation(sub, slot?.let { serviceState(it) })
+    /**
+     * Stato reale di una SIM. Distingue "stato di rete non disponibile" (legittimo: Android 11-14
+     * senza subscription attiva nello slot) da "lettura fallita" ([Observation.readError]).
+     * Uno slot -1 (SIM spenta) non sostituisce lo slot memorizzato.
+     */
+    suspend fun observe(key: String, slotHint: Int?): Observation = withContext(io) {
+        val subs = SimJson.parseSubscriptions(svc().subscriptions) // eccezione = lettura fallita
+        subs.subscriptions.forEach { prefs.rememberSlot(it.key, it.slotIndex) }
+        canDisablePhysical = subs.canDisablePhysicalSubscription
+        val sub = subs.subscriptions.firstOrNull { it.key == key }
+        val slot = sub?.slotIndex?.takeIf { it >= 0 } ?: slotHint?.takeIf { it >= 0 } ?: prefs.lastSlot(key)
+        if (slot == null) return@withContext Observation(sub, null)
+        val json = JSONObject(svc().getServiceState(slot))
+        if (!json.optBoolean("ok")) {
+            return@withContext Observation(sub, null, readError = "stato di rete: ${json.optString("error")}")
+        }
+        val ss = if (json.isNull("serviceState")) null else SimJson.parseServiceState(json.toString())
+        Observation(sub, ss)
     }
 
     /**
@@ -161,8 +195,16 @@ class SimController(
         val deadline = AppClock.now() + timeoutMs
         var last: Verdict
         while (true) {
-            val obs = runCatching { observe(key, slotHint) }.getOrElse { Observation(null, null) }
-            last = StateVerifier.evaluate(target, obs, method)
+            val obs = try {
+                observe(key, slotHint)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Observation(null, null, readError = "${e.javaClass.simpleName}: ${e.message}")
+            }
+            // In AUTO si valuta con il metodo effettivo (es. controllo del flag UICC se usato)
+            val effective = if (method == ControlMethod.AUTO && obs.sub != null) resolve(obs.sub, method) else method
+            last = StateVerifier.evaluate(target, obs, effective)
             onTick(last)
             if (last.verified || AppClock.now() >= deadline) break
             delay(pollMs)

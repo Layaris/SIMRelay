@@ -6,9 +6,9 @@ import android.content.Intent
 import android.provider.Telephony
 import com.simrelay.poc.core.EventLog
 import com.simrelay.poc.core.Prefs
+import com.simrelay.privileged.InstallSecret
 import com.simrelay.privileged.Sanitizer
 import org.json.JSONObject
-import java.security.MessageDigest
 
 /**
  * Ricezione SMS per la PoC (test 7). NON salva il contenuto: registra mittente (mascherato se
@@ -32,7 +32,9 @@ class SmsReceiver : BroadcastReceiver() {
             .forEach { (sender, parts) ->
                 val body = parts.joinToString("") { it.displayMessageBody ?: it.messageBody ?: "" }
                 val ts = parts.minOf { it.timestampMillis }
-                val hash = sha(sender + "|" + ts + "|" + body)
+                // HMAC con segreto per installazione: un hash semplice di mittente+ora+testo
+                // permetterebbe di ricavare per forza bruta codici brevi (OTP) dal registro.
+                val hash = Sanitizer.keyedHash(sender + "|" + ts + "|" + body, InstallSecret.get(context))
                 val dup = prefs.seenSmsHash(hash)
                 val senderShown = if (sender.any { it.isLetter() }) sender else Sanitizer.maskPhone(sender) ?: "?"
                 EventLog.log("sms",
@@ -44,6 +46,4 @@ class SmsReceiver : BroadcastReceiver() {
             }
     }
 
-    private fun sha(s: String): String =
-        MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 }
