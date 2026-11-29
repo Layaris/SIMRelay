@@ -93,7 +93,7 @@ class DebugCommandReceiver : BroadcastReceiver() {
                 AlarmScheduler.scheduleCycle(ctx, System.currentTimeMillis() + minutes * 60_000L, cfg?.useAlarmClock == true)
             }
             "cycle_state" -> CycleState.fromJson(Prefs(ctx).cycleStateJson)?.let {
-                "finished=${it.finished} needsRecovery=${it.needsRecovery} outcome=${it.outcome} results=" +
+                "finished=${it.finished} id=${it.id} trigger=${it.trigger} needsRecovery=${it.needsRecovery} outcome=${it.outcome} results=" +
                     it.results.joinToString(";") { r -> "${r.key}:act=${r.activated}:reg=${r.registered}:off=${r.disabledVerified}:sms=${r.smsReceived}:err=${r.error}" }
             } ?: "nessun ciclo"
             "airplane" -> {

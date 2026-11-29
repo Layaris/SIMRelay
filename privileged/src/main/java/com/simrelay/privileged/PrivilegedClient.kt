@@ -45,7 +45,7 @@ class PrivilegedClient private constructor(private val appContext: Context) {
             .daemon(false)
             .processNameSuffix("privileged")
             .debuggable(BuildConfig.DEBUG)
-            .version(PrivilegedService.SERVICE_VERSION)
+            .version(serviceVersion())
     }
 
     private val connection = object : ServiceConnection {
@@ -74,6 +74,19 @@ class PrivilegedClient private constructor(private val appContext: Context) {
         Shizuku.addBinderDeadListener(binderDead)
         Shizuku.addRequestPermissionResultListener(permissionResult)
         refreshStatus()
+    }
+
+    /**
+     * Versione del servizio privilegiato per Shizuku: deve cambiare a ogni aggiornamento
+     * dell'app, altrimenti il server Shizuku riusa un record obsoleto dell'installazione
+     * precedente ("unable to find token", osservato sull'emulatore) e il servizio non parte.
+     * Deriva dalla data di installazione dell'APK, combinata con la versione dell'interfaccia.
+     */
+    private fun serviceVersion(): Int {
+        val installed = runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).lastUpdateTime / 1000
+        }.getOrDefault(0L)
+        return ((installed % 1_000_000L) * 100 + PrivilegedService.SERVICE_VERSION).toInt()
     }
 
     fun isShizukuInstalled(): Boolean = SHIZUKU_PACKAGES.any { pkg ->

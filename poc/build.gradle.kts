@@ -18,8 +18,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // SOLO PER TEST: firmata con la chiave di debug. Per la distribuzione creare un
+            // keystore dedicato (vedi README) e non committarlo.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     buildFeatures {

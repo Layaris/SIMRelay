@@ -2,7 +2,7 @@
 # Test end-to-end della PoC su emulatore o dispositivo reale (build debug).
 #
 # Uso:
-#   scripts/e2e/run-e2e.sh [--shizuku-apk path.apk] [--skip-install] [--with-cycle] [--with-reboot]
+#   scripts/e2e/run-e2e.sh [--shizuku-apk path.apk] [--skip-install] [--with-cycle] [--with-doze] [--with-reboot]
 #
 # Prerequisiti: un solo dispositivo collegato (o ANDROID_SERIAL), APK debug compilato.
 # Sul dispositivo reale: Shizuku installato; lo script lo avvia via ADB.
@@ -13,13 +13,14 @@ ADB="${ADB:-adb}"
 PKG=com.simrelay.poc
 SHZ=moe.shizuku.privileged.api
 APK=poc/build/outputs/apk/debug/poc-debug.apk
-SHIZUKU_APK=""; SKIP_INSTALL=0; WITH_CYCLE=0; WITH_REBOOT=0
+SHIZUKU_APK=""; SKIP_INSTALL=0; WITH_CYCLE=0; WITH_REBOOT=0; WITH_DOZE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --shizuku-apk) SHIZUKU_APK="$2"; shift ;;
     --skip-install) SKIP_INSTALL=1 ;;
     --with-cycle) WITH_CYCLE=1 ;;
     --with-reboot) WITH_REBOOT=1 ;;
+    --with-doze) WITH_DOZE=1 ;;
     *) echo "argomento sconosciuto: $1"; exit 2 ;;
   esac; shift
 done
@@ -148,6 +149,30 @@ if [ $WITH_CYCLE -eq 1 ] && [ -n "$KEY" ]; then
   echo "     $r"
   [[ "$r" == *"tutte le SIM gestite risultano disattivate"* ]] && pass "ciclo completo verificato" || fail "ciclo completo" "$r"
   DBG_TIMEOUT=240 dbg toggle key "$KEY" enable true method UICC_APPS timeout 240 >/dev/null # ripristino
+fi
+
+if [ $WITH_DOZE -eq 1 ] && [ -n "$KEY" ]; then
+  info "Ciclo pianificato con schermo spento e Doze profondo forzato"
+  dbg set_cycle keys "$KEY" hold 1 timeout 240 >/dev/null
+  before_id=$(dbg cycle_state | grep -oE "id=[0-9]+" | head -1)
+  r=$(dbg schedule minutes 3); echo "     pianificazione: $r"
+  sh_ input keyevent 223 >/dev/null            # schermo spento
+  sh_ dumpsys battery unplug >/dev/null
+  sh_ dumpsys deviceidle force-idle deep | tail -1
+  echo "     stato Doze: $(sh_ dumpsys deviceidle get deep)"
+  t=0; r=""
+  while [ $t -lt 1200 ]; do
+    r=$(DBG_TIMEOUT=120 dbg cycle_state)
+    rid=$(echo "$r" | grep -oE "id=[0-9]+" | head -1)
+    [[ "$r" == finished=true* && "$r" == *"trigger=pianificato"* && "$rid" != "$before_id" ]] && break
+    sleep 30; t=$((t+30))
+  done
+  echo "     $r"
+  alarm=$($ADB shell run-as $PKG cat /data/user_de/0/$PKG/files/events.jsonl 2>/dev/null | grep -c 'Allarme ricevuto')
+  sh_ dumpsys deviceidle unforce >/dev/null; sh_ dumpsys battery reset >/dev/null; sh_ input keyevent 224 >/dev/null
+  [ "${alarm:-0}" -ge 1 ] && pass "allarme esatto consegnato in Doze" || fail "allarme in Doze" "nessun evento alarm"
+  [[ "$r" == *"tutte le SIM gestite risultano disattivate"* ]] && pass "ciclo pianificato completato in Doze" || fail "ciclo in Doze" "$r"
+  DBG_TIMEOUT=240 dbg toggle key "$KEY" enable true method UICC_APPS timeout 240 >/dev/null
 fi
 
 if [ $WITH_REBOOT -eq 1 ]; then
