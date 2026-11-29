@@ -209,6 +209,9 @@ fun SimScreen(state: UiState, vm: MainViewModel, padding: PaddingValues) {
                 KV("Disponibili (SIM presenti / profili eSIM)", "${available.size}")
                 KV("Attive", "${available.count { it.sub.inActive }}")
                 KV("Registrate sulla rete", "${available.count { it.serviceState?.registeredCellular == true }}")
+                KV("Spegnimento dinamico SIM fisiche (modem)", when (state.canDisablePhysical) {
+                    true -> "supportato"; false -> "NON supportato: usare Alimentazione SIM"; null -> "sconosciuto"
+                })
                 KV("Visibili senza privilegi", state.sims.count { it.visibleUnprivileged == true }.toString() +
                     if (state.sims.any { it.visibleUnprivileged == null }) " (permesso telefono mancante)" else "")
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -240,8 +243,9 @@ fun SimScreen(state: UiState, vm: MainViewModel, padding: PaddingValues) {
 private fun SimCard(row: SimRow, state: UiState, vm: MainViewModel, inCycle: Boolean, onDisable: (ControlMethod) -> Unit) {
     val s = row.sub
     val ss = row.serviceState
-    val methods = if (s.isEmbedded) ControlMethod.entries.toList() else listOf(ControlMethod.UICC_APPS, ControlMethod.SIM_POWER)
-    var method by remember(s.key) { mutableStateOf(ControlMethod.UICC_APPS) }
+    val methods = if (s.isEmbedded) ControlMethod.entries.toList()
+    else listOf(ControlMethod.AUTO, ControlMethod.UICC_APPS, ControlMethod.SIM_POWER)
+    var method by remember(s.key) { mutableStateOf(ControlMethod.AUTO) }
 
     Section("${s.label} · ${s.typeLabel}") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

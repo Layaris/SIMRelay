@@ -44,6 +44,13 @@ internal object SystemCalls {
 
     fun defaultSubId(method: String) = Spec(ISUB, method, listOf(arrayOf()))
 
+    /**
+     * true se il modem supporta lo spegnimento dinamico delle applicazioni UICC di una SIM
+     * fisica (radio HAL >= 1.5). Con false, setUiccApplicationsEnabled aggiorna solo il
+     * database e il modem non esegue l'operazione (verificato sull'emulatore).
+     */
+    fun canDisablePhysical() = Spec(ISUB, "canDisablePhysicalSubscription", listOf(arrayOf()))
+
     /** int getSubId(int) da Android 14, int[] getSubId(int) prima. */
     fun subIdForSlot(slot: Int) = Spec(ISUB, "getSubId", listOf(arrayOf(slot)))
 
@@ -105,6 +112,7 @@ internal object SystemCalls {
         subList("getAvailableSubscriptionInfoList"),
         subList("getActiveSubscriptionInfoList"),
         setUiccAppsEnabled(false, 1),
+        canDisablePhysical(),
         defaultSubId("getDefaultDataSubId"),
         defaultSubId("getDefaultVoiceSubId"),
         defaultSubId("getDefaultSmsSubId"),

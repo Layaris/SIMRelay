@@ -71,6 +71,8 @@ class PrivilegedService : IPrivilegedService.Stub() {
             .put("defaultDataSubId", intOrNull { Hidden.call(isub, SystemCalls.defaultSubId("getDefaultDataSubId")) })
             .put("defaultVoiceSubId", intOrNull { Hidden.call(isub, SystemCalls.defaultSubId("getDefaultVoiceSubId")) })
             .put("defaultSmsSubId", intOrNull { Hidden.call(isub, SystemCalls.defaultSubId("getDefaultSmsSubId")) })
+            .put("canDisablePhysicalSubscription",
+                runCatching { Hidden.call(isub, SystemCalls.canDisablePhysical()) as? Boolean }.getOrNull())
             .put("counts", JSONObject()
                 .put("all", all.size).put("available", available.size).put("active", active.size))
     }

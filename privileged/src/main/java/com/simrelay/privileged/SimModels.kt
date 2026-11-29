@@ -36,6 +36,12 @@ data class SubscriptionsResult(
     val defaultDataSubId: Int?,
     val defaultVoiceSubId: Int?,
     val defaultSmsSubId: Int?,
+    /**
+     * Il modem supporta lo spegnimento dinamico delle SIM fisiche (toggle "Usa SIM" AOSP).
+     * false: setUiccApplicationsEnabled non ha effetto immediato sulle SIM fisiche.
+     * null: informazione non disponibile.
+     */
+    val canDisablePhysicalSubscription: Boolean? = null,
 )
 
 data class NetworkReg(
@@ -150,6 +156,7 @@ object SimJson {
             defaultDataSubId = o.optIntOrNull("defaultDataSubId"),
             defaultVoiceSubId = o.optIntOrNull("defaultVoiceSubId"),
             defaultSmsSubId = o.optIntOrNull("defaultSmsSubId"),
+            canDisablePhysicalSubscription = o.optBooleanOrNull("canDisablePhysicalSubscription"),
         )
     }
 

@@ -14,6 +14,7 @@ import com.simrelay.poc.fake.FakePrivilegedService
 import com.simrelay.poc.fake.FakeSim
 import com.simrelay.poc.sim.ControlMethod
 import com.simrelay.poc.sim.SimController
+import com.simrelay.poc.sim.Target
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -257,6 +258,44 @@ class CycleRunnerTest {
         assertNull(st.enabledByUsKey)
         assertEquals("chiuso senza azioni", e.runner.recover("riavvio servizio"))
         assertFalse(CycleState.fromJson(Prefs(app).cycleStateJson)!!.needsRecovery)
+    }
+
+    @Test
+    fun autoFallsBackToSimPowerWhenModemCannotDisablePhysicalSim() = runTest {
+        // Modem senza supporto UICC dinamico (come l'emulatore). La SIM viene vista accesa (slot
+        // memorizzato), spenta via alimentazione, poi gestita dal ciclo in modalità automatica.
+        val s1 = physical(1, 0).apply { uiccEnabled = true; activeSince = 0 }
+        val e = env(s1)
+        e.fake.canDisablePhysical = false
+        val sub = e.sim.findByKey(s1.key)!! // memorizza slot e capacità
+        assertTrue(e.sim.setEnabled(sub, false, ControlMethod.AUTO).ok)
+        assertEquals("card spenta: slot non più riportato", -1, e.sim.findByKey(s1.key)!!.slotIndex)
+        val st = e.runner.run(CycleConfig(listOf(s1.key), holdMinutes = 1), "test") // metodo AUTO (default)
+        assertEquals(listOf("power:0:0", "power:0:1", "power:0:0"), e.fake.calls)
+        assertTrue(st.results[0].toString(), st.results[0].registered && st.results[0].disabledVerified)
+    }
+
+    @Test
+    fun uiccToggleIgnoredByModemIsCaughtByVerification() = runTest {
+        // Riproduce quanto osservato sull'emulatore Android 16: comando "ok", flag aggiornato,
+        // ma la SIM resta attiva e registrata.
+        val s1 = physical(1, 0).apply { uiccEnabled = true; activeSince = 0 }
+        val e = env(s1)
+        e.fake.canDisablePhysical = false
+        val sub = e.sim.findByKey(s1.key)!!
+        assertTrue(e.sim.setEnabled(sub, false, ControlMethod.UICC_APPS).ok)
+        val v = e.sim.waitFor(Target.DISABLED, s1.key, ControlMethod.UICC_APPS, 30_000)
+        assertFalse(v.summary(), v.verified)
+        assertTrue(s1.active)
+    }
+
+    @Test
+    fun autoUsesProfileSwitchForEsim() = runTest {
+        val e3 = esim(3)
+        val e = env(e3)
+        val st = e.runner.run(CycleConfig(listOf(e3.key), holdMinutes = 1), "test")
+        assertEquals(listOf("switch:2:3:0", "switch:2:-1:0"), e.fake.calls)
+        assertTrue(st.results[0].registered && st.results[0].disabledVerified)
     }
 
     @Test

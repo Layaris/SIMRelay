@@ -43,6 +43,7 @@ data class UiState(
     val deviceInfo: Map<String, String> = emptyMap(),
     val uiccInfo: String? = null,
     val sims: List<SimRow> = emptyList(),
+    val canDisablePhysical: Boolean? = null,
     val airplane: Boolean? = null,
     val busy: String? = null,
     val message: String? = null,
@@ -113,7 +114,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         _state.update {
-            it.copy(deviceInfo = map, sims = rows, uiccInfo = runCatching {
+            it.copy(deviceInfo = map, sims = rows, canDisablePhysical = subs.canDisablePhysicalSubscription, uiccInfo = runCatching {
                 JSONObject(sim.raw { s -> s.uiccInfo }).toString(2)
             }.getOrNull(), airplane = sim.airplaneMode())
         }

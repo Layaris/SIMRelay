@@ -5,6 +5,10 @@ import com.simrelay.privileged.SubscriptionSnapshot
 
 /** Metodo con cui la SIM viene accesa/spenta. Ogni metodo va validato sul dispositivo reale. */
 enum class ControlMethod(val label: String, val description: String) {
+    AUTO(
+        "Automatico",
+        "eSIM → profilo eSIM; SIM fisica → applicazioni UICC se il modem supporta lo spegnimento dinamico, altrimenti alimentazione SIM.",
+    ),
     UICC_APPS(
         "Applicazioni UICC",
         "ISub.setUiccApplicationsEnabled: equivalente AOSP del toggle \"Usa SIM\". Persistente ai riavvii.",

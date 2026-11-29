@@ -33,6 +33,10 @@ object PrivilegedCli {
                 "toggle" -> toggle(args[1].toInt(), args.getOrElse(2) { "uicc" }, args.getOrElse(3) { "90" }.toInt())
                 "airplane" -> airplane()
                 "diag" -> out("diag", svc.runDiagnostic(args.getOrElse(1) { "services" }))
+                "probe" -> repeat(args.getOrElse(1) { "5" }.toInt()) { i ->
+                    out("probe$i", svc.getServiceState(args.getOrElse(2) { "0" }.toInt()))
+                    Thread.sleep(1000)
+                }
                 else -> out("error", "comando sconosciuto")
             }
         } catch (t: Throwable) {
@@ -43,6 +47,7 @@ object PrivilegedCli {
 
     private fun snapshot() {
         out("identity", svc.identity)
+        out("canDisablePhysical", JSONObject(svc.subscriptions).opt("canDisablePhysicalSubscription").toString())
         out("device", svc.deviceInfo)
         out("subs", svc.subscriptions)
         out("uicc", svc.uiccInfo)
@@ -79,6 +84,8 @@ object PrivilegedCli {
             .put("registered", registered)
             .put("searching", searching)
             .put("operator", st?.opt("operator"))
+            .put("ssError", ss.opt("error"))
+            .put("source", ss.opt("serviceStateSource"))
     }
 
     private fun follow(label: String, subId: Int, slot: Int, seconds: Int, done: (JSONObject) -> Boolean) {
@@ -108,11 +115,14 @@ object PrivilegedCli {
     }
 
     private fun airplane() {
+        val subs = JSONObject(svc.subscriptions).getJSONArray("subscriptions")
+        val subId = if (subs.length() > 0) subs.getJSONObject(0).optInt("subId") else -1
+        out("before", state(subId, 0).toString())
         out("airplane-on-call", svc.setAirplaneMode(true))
-        Thread.sleep(5000)
+        follow("airplane-on", subId, 0, 90) { !it.optBoolean("registered") && it.optInt("voice", -1) == 3 }
         out("airplane-on-state", svc.airplaneMode)
         out("airplane-off-call", svc.setAirplaneMode(false))
-        Thread.sleep(5000)
+        follow("airplane-off", subId, 0, 240) { it.optBoolean("registered") }
         out("airplane-off-state", svc.airplaneMode)
     }
 }

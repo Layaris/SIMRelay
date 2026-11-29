@@ -77,6 +77,18 @@ interface SimControlEngine {
 | `:core:diagnostics` | Report, snapshot, salute delle dipendenze |
 | `:core:backup` | Esportazione/importazione cifrata |
 
+## Selezione del metodo per SIM (emersa dai test)
+
+Il metodo di spegnimento non è unico: dipende dal tipo di SIM e dalle capacità del modem. Sull'emulatore
+Android 16 `setUiccApplicationsEnabled` aggiorna solo il database perché il modem non supporta lo
+spegnimento dinamico (`canDisablePhysicalSubscription() == false`). L'app quindi:
+1. legge le capacità (`canDisablePhysicalSubscription`, MEP, porte eUICC);
+2. con il metodo **Automatico** sceglie: eSIM → cambio profilo; SIM fisica → applicazioni UICC se
+   supportate, altrimenti alimentazione SIM;
+3. verifica sempre lo stato reale, e in caso di verifica fallita il metodo successivo può essere
+   provato (fase successiva: fallback automatico tra metodi, con memoria del metodo che funziona
+   per ciascuna SIM).
+
 ## Cosa può far cambiare la scelta
 
 | Esito PoC | Conseguenza |

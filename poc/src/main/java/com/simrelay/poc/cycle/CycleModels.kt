@@ -7,7 +7,7 @@ import org.json.JSONObject
 data class CycleConfig(
     /** Chiavi stabili delle SIM, nell'ordine di esecuzione. */
     val simKeys: List<String>,
-    val method: ControlMethod = ControlMethod.UICC_APPS,
+    val method: ControlMethod = ControlMethod.AUTO,
     /** Minuti di permanenza dopo la registrazione (default progetto: 10). */
     val holdMinutes: Int = 10,
     /** Timeout massimo per la registrazione sulla rete. */
@@ -40,7 +40,8 @@ data class CycleConfig(
                 val arr = o.getJSONArray("simKeys")
                 CycleConfig(
                     simKeys = (0 until arr.length()).map { i -> arr.getString(i) },
-                    method = ControlMethod.valueOf(o.optString("method", ControlMethod.UICC_APPS.name)),
+                    method = runCatching { ControlMethod.valueOf(o.optString("method", ControlMethod.AUTO.name)) }
+                        .getOrDefault(ControlMethod.AUTO),
                     holdMinutes = o.optInt("holdMinutes", 10),
                     registrationTimeoutSec = o.optInt("registrationTimeoutSec", 180),
                     retries = o.optInt("retries", 1),

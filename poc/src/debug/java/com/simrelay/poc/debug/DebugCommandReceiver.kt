@@ -55,12 +55,12 @@ class DebugCommandReceiver : BroadcastReceiver() {
                     parts += "${s.key}:${s.typeLabel}:slot${s.slotIndex}:active=${s.inActive}:uicc=${s.uiccAppsEnabled}:" +
                         "available=${s.inAvailable}:registered=${ss?.registeredCellular}"
                 }
-                "engine=$st uid=${identity.optInt("uid")} subs=" + parts.joinToString(";")
+                "engine=$st uid=${identity.optInt("uid")} canDisablePhysical=${subs.canDisablePhysicalSubscription} subs=" + parts.joinToString(";")
             }
             "perm" -> { client.requestPermission(); "richiesta inviata" }
             "toggle" -> {
                 val enable = i.getStringExtra("enable") == "true"
-                val method = ControlMethod.valueOf(i.getStringExtra("method") ?: "UICC_APPS")
+                val method = ControlMethod.valueOf(i.getStringExtra("method") ?: "AUTO")
                 val sub = pick(sim, i.getStringExtra("key")) ?: return "SIM non trovata"
                 val op = sim.setEnabled(sub, enable, method)
                 if (!op.ok) return "CALL_FAILED ${op.error}"
@@ -77,7 +77,7 @@ class DebugCommandReceiver : BroadcastReceiver() {
                 val keys = i.getStringExtra("keys")?.split(",")?.filter { it.isNotBlank() } ?: subs.map { it.key }
                 val cfg = CycleConfig(
                     simKeys = keys,
-                    method = ControlMethod.valueOf(i.getStringExtra("method") ?: "UICC_APPS"),
+                    method = ControlMethod.valueOf(i.getStringExtra("method") ?: "AUTO"),
                     holdMinutes = i.getStringExtra("hold")?.toIntOrNull() ?: 1,
                     registrationTimeoutSec = i.getStringExtra("timeout")?.toIntOrNull() ?: 180,
                     retries = i.getStringExtra("retries")?.toIntOrNull() ?: 0,

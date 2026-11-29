@@ -103,7 +103,57 @@ Nessun errore `NewApi` dopo le correzioni. Avvisi residui intenzionali e documen
 
 ## 4. Test end-to-end su emulatore [EMU]
 
-(in compilazione — vedi sezione aggiornata sotto)
+Emulatore Android 16 (AOSP, `sdk_phone64_x86_64-userdebug`, patch di sicurezza 2025-07-05),
+una SIM fisica simulata (T-Mobile, slot 0), Shizuku 13.6.0 avviato via ADB.
+
+### 4.1 Installazione e integrazione con Shizuku
+
+| Verifica | Esito |
+|---|---|
+| Installazione di Shizuku e della PoC (`adb install -g`) | ✅ |
+| Avvio del server Shizuku via ADB (`libshizuku.so`) | ✅ server in esecuzione come shell |
+| Autorizzazione della PoC in Shizuku | ✅ "Authorized 1 application": installando la PoC dopo Shizuku con `-g`, il permesso legacy `API_V23` dichiarato dalla libreria viene concesso senza dialogo |
+| Avvio del servizio privilegiato da parte di Shizuku | ✅ processo `com.simrelay.poc:privileged` avviato dallo starter di Shizuku |
+| Collegamento completato entro il limite di Shizuku | ❌ **solo in emulazione software**: `app_process` impiega circa 38 s ad avviarsi, mentre il server Shizuku concede al massimo 30 s (`UserServiceManager.setStartingTimeout`). Su hardware reale l'avvio richiede meno di 1 s |
+
+Per collaudare comunque le chiamate privilegiate, lo stesso `PrivilegedService` è stato eseguito
+con `app_process` dalla shell ADB (`PrivilegedCli`), con identità e permessi identici a quelli
+che ha sotto Shizuku (uid 2000).
+
+### 4.2 Chiamate privilegiate reali (Android 16, uid 2000)
+
+| Operazione | Esito | Dettaglio |
+|---|---|---|
+| Identità del processo | ✅ | uid 2000 (shell), SDK 36 |
+| `ISub.getAllSubInfoList` / `getAvailable…` / `getActive…` | ✅ | 1 SIM: subId 1, slot 0, fisica, UICC abilitate, attiva; ICCID letto e trasformato in chiave stabile |
+| `ITelephony.getUiccSlotsInfo` / `getUiccCardsInfo` | ✅ | slot 0 con porte (API di Android 13 e successivi), card rimovibile, MEP non supportato |
+| `ITelephony.getServiceStateForSlot` | ✅ | WWAN voce e dati registrati, IWLAN non registrato (correttamente escluso), segnale 4/4 |
+| Proprietà del dispositivo | ✅ | campi lunghi mascherati dal Sanitizer |
+| Stato della modalità aereo | ✅ | |
+
+### 4.3 Spegnimento e accensione della SIM con `setUiccApplicationsEnabled`
+
+| Prova | Comando | Stato reale osservato | Verifica dell'app |
+|---|---|---|---|
+| 1 | spegni → accendi | spenta in ~7 s (subscription non attiva, slot -1, voce/dati fuori servizio, **nessuna ricerca di rete**); riaccesa e registrata in ~16 s | ✅ / ✅ |
+| 2 | spegni | comando "ok", flag nel database = disabilitato, **SIM ancora attiva e registrata dopo 120 s** | ✅ **rilevato** come NON verificato |
+
+Analisi (log radio e sorgente AOSP `GsmCdmaPhone.reapplyUiccAppsEnablementIfNeeded`): il
+processo di telefonia applica il flag al modem solo se conosce lo stato delle applicazioni UICC
+riportato dal modem. Il modem dell'emulatore non lo comunica, quindi la richiesta viene ignorata.
+La prima prova è riuscita perché il processo `com.android.phone` si è riavviato (lentezza
+dell'emulazione) e ha riapplicato il valore salvato al caricamento della SIM.
+
+AOSP espone questa capacità con `ISub.canDisablePhysicalSubscription()` (radio HAL ≥ 1.5), che
+le Impostazioni usano per mostrare o nascondere il toggle "Usa SIM". Conseguenze nel codice:
+- il valore è letto e mostrato dall'app (scheda SIM, report, comando `status`);
+- nuovo metodo **Automatico** (predefinito): per le SIM fisiche usa le applicazioni UICC solo se
+  il modem le supporta, altrimenti l'alimentazione SIM; per le eSIM il cambio di profilo;
+- avviso nel registro se si forza il metodo UICC su un modem che non lo supporta.
+
+Questo risultato conferma il principio del progetto: **l'esito di un comando non è mai considerato
+un successo senza verificare lo stato reale.**
+
 
 ## 5. Come riprodurre
 

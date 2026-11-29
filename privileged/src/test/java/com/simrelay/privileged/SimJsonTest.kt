@@ -9,7 +9,7 @@ import org.junit.Test
 class SimJsonTest {
 
     @Test fun parsesSubscriptionsWithMissingFields() {
-        val json = """{"ok":true,"defaultDataSubId":3,"subscriptions":[
+        val json = """{"ok":true,"defaultDataSubId":3,"canDisablePhysicalSubscription":false,"subscriptions":[
             {"subId":3,"key":"abc","hasIccid":true,"slotIndex":0,"displayName":"UAE","carrierName":"Etisalat",
              "isEmbedded":true,"cardId":2,"portIndex":0,"uiccAppsEnabled":false,"inAvailable":true,"inActive":false},
             {"subId":9,"key":"def","slotIndex":-1,"inAvailable":false,"inActive":false}]}"""
@@ -21,6 +21,7 @@ class SimJsonTest {
         assertEquals(false, esim.uiccAppsEnabled)
         assertEquals(3, r.defaultDataSubId)
         assertNull(r.defaultVoiceSubId)
+        assertEquals(false, r.canDisablePhysicalSubscription)
         assertNull("campo assente = sconosciuto, non false", r.subscriptions[1].uiccAppsEnabled)
         assertEquals("SIM 9", r.subscriptions[1].label)
     }

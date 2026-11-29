@@ -32,10 +32,12 @@ class FakeSim(
     var throwOnEnable: Boolean = false,
 ) {
     var activeSince: Long? = null
+    /** Il modem ignora il flag UICC (vedi canDisablePhysical): la SIM resta attiva. */
+    var ignoreUiccFlag: Boolean = false
     /** Solo SIM fisica: card spenta con setSimPowerState (la SIM risulta assente). */
     var poweredDown: Boolean = false
     val key: String get() = Sanitizer.stableKey(iccid, "sub:$subId")
-    val active: Boolean get() = uiccEnabled && profileEnabled && !poweredDown
+    val active: Boolean get() = (uiccEnabled || ignoreUiccFlag) && profileEnabled && !poweredDown
     val currentSlot: Int get() = if ((embedded && !profileEnabled) || poweredDown) -1 else homeSlot
     fun registered(now: Long) = active && !neverRegisters && (activeSince?.let { now - it >= registrationDelayMs } ?: false)
 
@@ -70,6 +72,9 @@ class FakePrivilegedService(val sims: MutableList<FakeSim>) : IPrivilegedService
 
     var defaultDataSubId: Int = -1
 
+    /** Supporto del modem allo spegnimento dinamico delle SIM fisiche. */
+    var canDisablePhysical: Boolean = true
+
     private fun ok(method: String) = JSONObject().put("ok", true).put("method", method).toString()
     private fun err(msg: String) = JSONObject().put("ok", false).put("error", msg).toString()
 
@@ -92,7 +97,8 @@ class FakePrivilegedService(val sims: MutableList<FakeSim>) : IPrivilegedService
                 .put("inAvailable", true).put("inActive", s.active))
         }
         return JSONObject().put("ok", true).put("subscriptions", arr)
-            .put("defaultDataSubId", defaultDataSubId).toString()
+            .put("defaultDataSubId", defaultDataSubId)
+            .put("canDisablePhysicalSubscription", canDisablePhysical).toString()
     }
 
     override fun setUiccApplicationsEnabled(subId: Int, enabled: Boolean): String {
@@ -100,6 +106,12 @@ class FakePrivilegedService(val sims: MutableList<FakeSim>) : IPrivilegedService
         val sim = sims.firstOrNull { it.subId == subId } ?: return err("IllegalArgumentException: subId $subId")
         if (enabled && sim.throwOnEnable) throw IllegalStateException("binder simulato non disponibile")
         if (!enabled && sim.ignoreDisable) return ok("ISub.setUiccApplicationsEnabled")
+        // Modem senza supporto (es. emulatore): il flag nel database cambia, il modem no.
+        if (!sim.embedded && !canDisablePhysical) {
+            sim.uiccEnabled = enabled
+            sim.ignoreUiccFlag = true
+            return ok("ISub.setUiccApplicationsEnabled")
+        }
         val was = sim.active
         sim.uiccEnabled = enabled
         sim.updateActivity(was)

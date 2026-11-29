@@ -35,11 +35,24 @@ class SimController(
 
     private val prefs = Prefs(context)
 
+    /** Ultimo valore noto di canDisablePhysicalSubscription (null = sconosciuto). */
+    @Volatile var canDisablePhysical: Boolean? = null
+        private set
+
     private suspend fun svc() = serviceProvider()
+
+    /** Risolve il metodo AUTO in base al tipo di SIM e alle capacità del modem. */
+    fun resolve(sub: SubscriptionSnapshot, method: ControlMethod): ControlMethod = when {
+        method != ControlMethod.AUTO -> method
+        sub.isEmbedded -> ControlMethod.ESIM_SWITCH
+        canDisablePhysical == false -> ControlMethod.SIM_POWER
+        else -> ControlMethod.UICC_APPS
+    }
 
     suspend fun subscriptions(): SubscriptionsResult = withContext(io) {
         val res = SimJson.parseSubscriptions(svc().subscriptions)
         res.subscriptions.forEach { prefs.rememberSlot(it.key, it.slotIndex) }
+        canDisablePhysical = res.canDisablePhysicalSubscription
         res
     }
 
@@ -60,15 +73,22 @@ class SimController(
 
     /** Metodi applicabili a una SIM. */
     fun methodsFor(sub: SubscriptionSnapshot): List<ControlMethod> =
-        if (sub.isEmbedded) listOf(ControlMethod.UICC_APPS, ControlMethod.ESIM_SWITCH, ControlMethod.SIM_POWER)
-        else listOf(ControlMethod.UICC_APPS, ControlMethod.SIM_POWER)
+        if (sub.isEmbedded) listOf(ControlMethod.AUTO, ControlMethod.UICC_APPS, ControlMethod.ESIM_SWITCH, ControlMethod.SIM_POWER)
+        else listOf(ControlMethod.AUTO, ControlMethod.UICC_APPS, ControlMethod.SIM_POWER)
 
-    suspend fun setEnabled(sub: SubscriptionSnapshot, enabled: Boolean, method: ControlMethod): OpResult =
+    suspend fun setEnabled(sub: SubscriptionSnapshot, enabled: Boolean, requested: ControlMethod): OpResult =
         withContext(io) {
             val s = svc()
-            EventLog.log("action", "${if (enabled) "Attivazione" else "Disattivazione"} ${sub.label} via ${method.label}",
+            val method = resolve(sub, requested)
+            EventLog.log("action", "${if (enabled) "Attivazione" else "Disattivazione"} ${sub.label} via ${method.label}" +
+                if (requested == ControlMethod.AUTO) " (automatico)" else "",
                 JSONObject().put("key", sub.key).put("subId", sub.subId).put("method", method.name))
+            if (method == ControlMethod.UICC_APPS && !sub.isEmbedded && canDisablePhysical == false) {
+                EventLog.log("action", "Attenzione: il modem dichiara di NON supportare lo spegnimento dinamico " +
+                    "delle SIM fisiche (canDisablePhysicalSubscription=false): probabile nessun effetto reale")
+            }
             val result = when (method) {
+                ControlMethod.AUTO -> error("metodo AUTO non risolto")
                 ControlMethod.UICC_APPS -> SimJson.parseOp(s.setUiccApplicationsEnabled(sub.subId, enabled))
 
                 ControlMethod.SIM_POWER -> {
