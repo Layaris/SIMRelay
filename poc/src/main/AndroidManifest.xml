@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- L'app non ha senso senza telefonia (modem + SIM) -->
+    <uses-feature android:name="android.hardware.telephony" android:required="true" />
+
     <!-- Lettura stato telefonia lato app (confronto con la vista privilegiata) -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- Ricezione SMS (test 7). Nessun permesso di invio/lettura database SMS nella PoC. -->
@@ -11,7 +14,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Pianificazione esatta per test con schermo spento / Doze -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Necessario: i cicli devono partire con telefono in Doze. App distribuita fuori dal Play Store. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:ignore="BatteryLife" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -20,6 +25,8 @@
     <application
         android:name=".PocApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"

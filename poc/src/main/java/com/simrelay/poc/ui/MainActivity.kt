@@ -3,6 +3,7 @@ package com.simrelay.poc.ui
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -60,14 +61,14 @@ class MainActivity : ComponentActivity() {
             PocTheme {
                 PocRoot(vm, actions = ActivityActions(
                     requestRuntimePermissions = {
-                        permLauncher.launch(arrayOf(
-                            Manifest.permission.READ_PHONE_STATE,
-                            Manifest.permission.RECEIVE_SMS,
-                            Manifest.permission.POST_NOTIFICATIONS,
-                        ))
+                        val perms = mutableListOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.RECEIVE_SMS)
+                        if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.POST_NOTIFICATIONS
+                        permLauncher.launch(perms.toTypedArray())
                     },
                     requestExactAlarm = {
-                        startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                        }
                     },
                     requestBatteryExemption = {
                         startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))

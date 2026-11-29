@@ -1,6 +1,5 @@
 package com.simrelay.poc.diag
 
-import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -9,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import androidx.core.content.FileProvider
 import com.simrelay.poc.core.EventLog
+import com.simrelay.poc.cycle.AlarmScheduler
 import com.simrelay.poc.sim.SimController
 import com.simrelay.privileged.PrivilegedClient
 import com.simrelay.privileged.Sanitizer
@@ -34,7 +34,7 @@ object Diagnostics {
             "RECEIVE_SMS" to granted(android.Manifest.permission.RECEIVE_SMS),
             "POST_NOTIFICATIONS" to (Build.VERSION.SDK_INT < 33 ||
                 context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()),
-            "Allarmi esatti" to context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms(),
+            "Allarmi esatti" to AlarmScheduler.canExact(context),
             "Esclusa da ottimizzazione batteria" to pm.isIgnoringBatteryOptimizations(context.packageName),
         )
     }

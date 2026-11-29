@@ -6,6 +6,7 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +38,7 @@ class PrivilegedClient private constructor(private val appContext: Context) {
 
     @Volatile private var service: IPrivilegedService? = null
     @Volatile private var pending: CompletableDeferred<IPrivilegedService>? = null
+    private val lock = Any()
 
     private val userServiceArgs by lazy {
         Shizuku.UserServiceArgs(ComponentName(appContext.packageName, PrivilegedService::class.java.name))
@@ -103,14 +105,29 @@ class PrivilegedClient private constructor(private val appContext: Context) {
         }
     }
 
-    /** Restituisce il servizio collegato, avviandolo se necessario. */
-    suspend fun await(timeoutMs: Long = 15_000): IPrivilegedService {
+    /**
+     * Restituisce il servizio collegato, avviandolo se necessario.
+     *
+     * Il primo avvio crea un processo app_process tramite Shizuku: su un telefono appena
+     * riavviato o sotto carico può richiedere decine di secondi (misurati oltre 15 s
+     * sull'emulatore). Richieste concorrenti condividono lo stesso collegamento in corso.
+     */
+    suspend fun await(timeoutMs: Long = BIND_TIMEOUT_MS): IPrivilegedService {
         service?.let { if (it.asBinder().pingBinder()) return it }
         check(refreshStatus() == EngineStatus.READY) { "Motore privilegiato non pronto: ${_status.value}" }
-        val deferred = CompletableDeferred<IPrivilegedService>()
-        pending = deferred
-        Shizuku.bindUserService(userServiceArgs, connection)
-        return withTimeout(timeoutMs) { deferred.await() }
+        val deferred = synchronized(lock) {
+            pending?.takeIf { it.isActive } ?: CompletableDeferred<IPrivilegedService>().also {
+                pending = it
+                Shizuku.bindUserService(userServiceArgs, connection)
+            }
+        }
+        return try {
+            withTimeout(timeoutMs) { deferred.await() }
+        } catch (e: TimeoutCancellationException) {
+            // Il prossimo tentativo ripartirà con un nuovo collegamento.
+            synchronized(lock) { if (pending === deferred) pending = null }
+            throw IllegalStateException("Servizio privilegiato non avviato entro ${timeoutMs / 1000} s", e)
+        }
     }
 
     fun unbind() {
@@ -119,6 +136,8 @@ class PrivilegedClient private constructor(private val appContext: Context) {
     }
 
     companion object {
+        const val BIND_TIMEOUT_MS = 90_000L
+
         /** Package dell'app Shizuku (upstream RikkaApps e fork compatibili usano lo stesso id). */
         val SHIZUKU_PACKAGES = listOf("moe.shizuku.privileged.api")
 

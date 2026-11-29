@@ -42,8 +42,20 @@ class StateVerifierTest {
         assertTrue(v.summary().contains("⚠"))
     }
 
-    @Test fun unknownNetworkStateIsNotVerified() {
+    @Test fun notRegisteredIsDeducedWhenNoActiveSubscriptionAndNoSlotState() {
+        // Android 11-14: nessuno stato di rete per uno slot senza subscription attiva
         val v = StateVerifier.evaluate(Target.DISABLED, Observation(sub(false, false), null), ControlMethod.UICC_APPS)
+        assertTrue(v.summary(), v.verified)
+        assertTrue(v.checks.any { it.detail.startsWith("dedotto") })
+    }
+
+    @Test fun unknownNetworkStateForActiveSimIsNotVerified() {
+        val v = StateVerifier.evaluate(Target.REGISTERED, Observation(sub(true, true), null), ControlMethod.UICC_APPS)
+        assertFalse(v.verified)
+    }
+
+    @Test fun uiccFlagUnknownIsNotVerified() {
+        val v = StateVerifier.evaluate(Target.DISABLED, Observation(sub(false, null), ss(false)), ControlMethod.UICC_APPS)
         assertFalse(v.verified)
     }
 

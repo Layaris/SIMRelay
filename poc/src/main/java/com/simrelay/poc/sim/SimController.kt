@@ -13,6 +13,9 @@ import com.simrelay.privileged.ServiceStateSnapshot
 import com.simrelay.privileged.SimJson
 import com.simrelay.privileged.SubscriptionSnapshot
 import com.simrelay.privileged.SubscriptionsResult
+import com.simrelay.poc.core.AppClock
+import com.simrelay.privileged.IPrivilegedService
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -23,20 +26,24 @@ import org.json.JSONObject
  * Operazioni SIM ad alto livello: esegue l'azione tramite il servizio privilegiato e
  * verifica lo stato reale del dispositivo.
  */
-class SimController(private val context: Context) {
+class SimController(
+    private val context: Context,
+    /** Fornitore del servizio privilegiato (Shizuku in produzione, finto nei test). */
+    private val serviceProvider: suspend () -> IPrivilegedService = { PrivilegedClient.get(context).await() },
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
 
-    private val client = PrivilegedClient.get(context)
     private val prefs = Prefs(context)
 
-    private suspend fun svc() = client.await()
+    private suspend fun svc() = serviceProvider()
 
-    suspend fun subscriptions(): SubscriptionsResult = withContext(Dispatchers.IO) {
+    suspend fun subscriptions(): SubscriptionsResult = withContext(io) {
         val res = SimJson.parseSubscriptions(svc().subscriptions)
         res.subscriptions.forEach { prefs.rememberSlot(it.key, it.slotIndex) }
         res
     }
 
-    suspend fun serviceState(slot: Int): ServiceStateSnapshot? = withContext(Dispatchers.IO) {
+    suspend fun serviceState(slot: Int): ServiceStateSnapshot? = withContext(io) {
         if (slot < 0) null else runCatching { SimJson.parseServiceState(svc().getServiceState(slot)) }.getOrNull()
     }
 
@@ -57,7 +64,7 @@ class SimController(private val context: Context) {
         else listOf(ControlMethod.UICC_APPS, ControlMethod.SIM_POWER)
 
     suspend fun setEnabled(sub: SubscriptionSnapshot, enabled: Boolean, method: ControlMethod): OpResult =
-        withContext(Dispatchers.IO) {
+        withContext(io) {
             val s = svc()
             EventLog.log("action", "${if (enabled) "Attivazione" else "Disattivazione"} ${sub.label} via ${method.label}",
                 JSONObject().put("key", sub.key).put("subId", sub.subId).put("method", method.name))
@@ -131,28 +138,28 @@ class SimController(private val context: Context) {
         pollMs: Long = 2_000,
         onTick: (Verdict) -> Unit = {},
     ): Verdict {
-        val deadline = System.currentTimeMillis() + timeoutMs
+        val deadline = AppClock.now() + timeoutMs
         var last: Verdict
         while (true) {
             val obs = runCatching { observe(key, slotHint) }.getOrElse { Observation(null, null) }
             last = StateVerifier.evaluate(target, obs, method)
             onTick(last)
-            if (last.verified || System.currentTimeMillis() >= deadline) break
+            if (last.verified || AppClock.now() >= deadline) break
             delay(pollMs)
         }
         EventLog.log("verify", last.summary(), JSONObject().put("key", key).put("verified", last.verified))
         return last
     }
 
-    suspend fun setAirplaneMode(enabled: Boolean): OpResult = withContext(Dispatchers.IO) {
+    suspend fun setAirplaneMode(enabled: Boolean): OpResult = withContext(io) {
         EventLog.log("action", "Modalità aereo → ${if (enabled) "ON" else "OFF"}")
         SimJson.parseOp(svc().setAirplaneMode(enabled))
     }
 
-    suspend fun airplaneMode(): Boolean? = withContext(Dispatchers.IO) {
+    suspend fun airplaneMode(): Boolean? = withContext(io) {
         runCatching { JSONObject(svc().airplaneMode).takeIf { it.optBoolean("ok") }?.optBoolean("enabled") }.getOrNull()
     }
 
-    suspend fun raw(block: suspend (com.simrelay.privileged.IPrivilegedService) -> String): String =
-        withContext(Dispatchers.IO) { block(svc()) }
+    suspend fun raw(block: suspend (IPrivilegedService) -> String): String =
+        withContext(io) { block(svc()) }
 }

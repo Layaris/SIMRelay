@@ -14,7 +14,11 @@ class Prefs(context: Context) {
         get() = sp.getString("cycle_config", null)
         set(v) = sp.edit().putString("cycle_config", v).apply()
 
-    /** Stato del ciclo in corso: scritto PRIMA di ogni azione per poter recuperare dopo un crash. */
+    /**
+     * Stato del ciclo in corso: scritto PRIMA di ogni azione per poter recuperare dopo un crash.
+     * commit() sincrono intenzionale: la scrittura deve essere su disco prima di toccare la SIM.
+     */
+    @Suppress("ApplySharedPref")
     var cycleStateJson: String?
         get() = sp.getString("cycle_state", null)
         set(v) { sp.edit().putString("cycle_state", v).commit() }

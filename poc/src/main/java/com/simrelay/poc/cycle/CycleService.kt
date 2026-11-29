@@ -64,7 +64,7 @@ class CycleService : Service() {
                                 AlarmScheduler.scheduleCycle(this@CycleService,
                                     System.currentTimeMillis() + config.repeatMinutes * 60_000L, config.useAlarmClock)
                             }
-                            CycleRunner(this@CycleService, ::updateNotification)
+                            CycleRunner(this@CycleService, onProgress = ::updateNotification)
                                 .run(config, if (action == ACTION_RUN_NOW) "manuale" else "pianificato")
                         }
                     }
@@ -88,9 +88,9 @@ class CycleService : Service() {
 
     private suspend fun recoverIfNeeded(reason: String) {
         val s = CycleState.fromJson(Prefs(this).cycleStateJson) ?: return
-        if (s.finished) return
-        updateNotification("Recupero ciclo interrotto")
-        val r = CycleRunner(this, ::updateNotification).recover(reason)
+        if (!s.needsRecovery) return
+        updateNotification("Recupero: spegnimento SIM in sicurezza")
+        val r = CycleRunner(this, onProgress = ::updateNotification).recover(reason)
         EventLog.log("recover", "Esito recupero: $r")
     }
 
@@ -136,6 +136,11 @@ class CycleService : Service() {
 
     private fun goForeground(text: String) {
         val n = Notifier.cycleNotification(this, text)
+        if (android.os.Build.VERSION.SDK_INT < 34) {
+            // Android 11-13: i tipi systemExempted/specialUse non esistono; tipo non obbligatorio.
+            startForeground(Notifier.ID_CYCLE, n)
+            return
+        }
         // systemExempted è consentito alle app con permesso allarmi esatti; altrimenti specialUse.
         val preferred = if (AlarmScheduler.canExact(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
         else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE

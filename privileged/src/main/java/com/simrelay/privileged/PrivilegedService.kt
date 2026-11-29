@@ -4,7 +4,9 @@ import android.app.PendingIntent
 import android.os.Build
 import android.os.Process
 import com.simrelay.privileged.internal.Hidden
-import com.simrelay.privileged.internal.Hidden.SHELL_PACKAGE
+import com.simrelay.privileged.internal.SystemCalls
+import com.simrelay.privileged.internal.call
+import com.simrelay.privileged.internal.supports
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -32,11 +34,9 @@ class PrivilegedService : IPrivilegedService.Stub() {
         }
     }
 
-    private val isub by lazy { Hidden.asInterface("com.android.internal.telephony.ISub", "isub") }
-    private val telephony by lazy { Hidden.asInterface("com.android.internal.telephony.ITelephony", "phone") }
-    private val euicc by lazy {
-        Hidden.asInterface("com.android.internal.telephony.euicc.IEuiccController", "econtroller")
-    }
+    private val isub by lazy { Hidden.asInterface(SystemCalls.ISUB, "isub") }
+    private val telephony by lazy { Hidden.asInterface(SystemCalls.ITELEPHONY, "phone") }
+    private val euicc by lazy { Hidden.asInterface(SystemCalls.IEUICC, "econtroller") }
 
     override fun destroy() {
         exitProcess(0)
@@ -72,21 +72,16 @@ class PrivilegedService : IPrivilegedService.Stub() {
         JSONObject()
             .put("ok", true)
             .put("subscriptions", arr)
-            .put("defaultDataSubId", intOrNull { Hidden.call(isub, "getDefaultDataSubId", arrayOf()) })
-            .put("defaultVoiceSubId", intOrNull { Hidden.call(isub, "getDefaultVoiceSubId", arrayOf()) })
-            .put("defaultSmsSubId", intOrNull { Hidden.call(isub, "getDefaultSmsSubId", arrayOf()) })
+            .put("defaultDataSubId", intOrNull { Hidden.call(isub, SystemCalls.defaultSubId("getDefaultDataSubId")) })
+            .put("defaultVoiceSubId", intOrNull { Hidden.call(isub, SystemCalls.defaultSubId("getDefaultVoiceSubId")) })
+            .put("defaultSmsSubId", intOrNull { Hidden.call(isub, SystemCalls.defaultSubId("getDefaultSmsSubId")) })
             .put("counts", JSONObject()
                 .put("all", all.size).put("available", available.size).put("active", active.size))
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun subList(method: String): List<Any> {
-        val res = Hidden.call(
-            isub, method,
-            arrayOf(SHELL_PACKAGE, null, true),   // Android 14+: (pkg, featureId, isForAllProfiles)
-            arrayOf(SHELL_PACKAGE, null),         // Android 11-13
-            arrayOf(SHELL_PACKAGE),               // Android 10
-        )
+        val res = Hidden.call(isub, SystemCalls.subList(method))
         return (res as? List<Any>).orEmpty()
     }
 
@@ -122,13 +117,13 @@ class PrivilegedService : IPrivilegedService.Stub() {
     // ------------------------------------------------------------------ Azioni SIM
 
     override fun setUiccApplicationsEnabled(subId: Int, enabled: Boolean): String = guard {
-        Hidden.call(isub, "setUiccApplicationsEnabled", arrayOf(enabled, subId))
+        Hidden.call(isub, SystemCalls.setUiccAppsEnabled(enabled, subId))
         JSONObject().put("ok", true).put("method", "ISub.setUiccApplicationsEnabled")
     }
 
     override fun setSimPowerState(slotIndex: Int, state: Int): String = guard {
         require(state in 0..2) { "Stato alimentazione non valido: $state" }
-        Hidden.call(telephony, "setSimPowerStateForSlot", arrayOf(slotIndex, state))
+        Hidden.call(telephony, SystemCalls.setSimPower(slotIndex, state))
         JSONObject().put("ok", true).put("method", "ITelephony.setSimPowerStateForSlot")
     }
 
@@ -136,11 +131,10 @@ class PrivilegedService : IPrivilegedService.Stub() {
         requireNotNull(callback) { "PendingIntent di callback obbligatorio" }
         // Solo attivazione/disattivazione. Nessuna chiamata a deleteSubscription/eraseSubscriptions.
         val method = if (Build.VERSION.SDK_INT >= 33) {
-            Hidden.call(euicc, "switchToSubscriptionWithPort",
-                arrayOf(cardId, subId, portIndex, SHELL_PACKAGE, callback))
+            Hidden.call(euicc, SystemCalls.switchWithPort(cardId, subId, portIndex, callback))
             "IEuiccController.switchToSubscriptionWithPort"
         } else {
-            Hidden.call(euicc, "switchToSubscription", arrayOf(cardId, subId, SHELL_PACKAGE, callback))
+            Hidden.call(euicc, SystemCalls.switchLegacy(cardId, subId, callback))
             "IEuiccController.switchToSubscription"
         }
         JSONObject().put("ok", true).put("method", method).put("async", true)
@@ -150,13 +144,32 @@ class PrivilegedService : IPrivilegedService.Stub() {
 
     override fun getServiceState(slotIndex: Int): String = guard {
         val o = JSONObject().put("ok", true).put("slotIndex", slotIndex)
-        o.put("simState", intOrNull { Hidden.call(telephony, "getSimStateForSlotIndex", arrayOf(slotIndex)) })
+        o.put("simState", intOrNull {
+            val modern = SystemCalls.simStateForSlot(slotIndex)
+            if (Hidden.supports(telephony, modern)) Hidden.call(telephony, modern)
+            else Hidden.call(isub, SystemCalls.simStateForSlotLegacy(slotIndex))
+        })
 
-        val ss = Hidden.call(
-            telephony, "getServiceStateForSlot",
-            arrayOf(slotIndex, true, true, SHELL_PACKAGE, null),
-            arrayOf(slotIndex, SHELL_PACKAGE, null),
-        )
+        val subForSlot = intOrNull {
+            when (val r = Hidden.call(isub, SystemCalls.subIdForSlot(slotIndex))) {
+                is Int -> r
+                is IntArray -> r.firstOrNull()
+                else -> null
+            }
+        }
+        // Android 15+: per slot. Android 11-14: solo per subscription attiva nello slot; se lo slot
+        // non ha una subscription attiva lo stato di rete non è leggibile ("serviceState": null).
+        val bySlot = SystemCalls.serviceStateForSlot(slotIndex)
+        val ss = if (Hidden.supports(telephony, bySlot)) {
+            Hidden.call(telephony, bySlot)
+        } else if (subForSlot != null && subForSlot >= 0) {
+            Hidden.call(telephony, SystemCalls.serviceStateForSubscriber(subForSlot))
+        } else null
+        o.put("serviceStateSource", when {
+            Hidden.supports(telephony, bySlot) -> "slot"
+            subForSlot != null && subForSlot >= 0 -> "subscription"
+            else -> "non disponibile"
+        })
         if (ss == null) {
             o.put("serviceState", JSONObject.NULL)
         } else {
@@ -183,16 +196,9 @@ class PrivilegedService : IPrivilegedService.Stub() {
             o.put("serviceState", s)
         }
 
-        val subForSlot = intOrNull {
-            when (val r = Hidden.call(isub, "getSubId", arrayOf(slotIndex))) {
-                is Int -> r
-                is IntArray -> r.firstOrNull()
-                else -> null
-            }
-        }
         o.put("subIdForSlot", subForSlot)
         if (subForSlot != null && subForSlot >= 0) {
-            val sig = runCatching { Hidden.call(telephony, "getSignalStrength", arrayOf(subForSlot)) }.getOrNull()
+            val sig = runCatching { Hidden.call(telephony, SystemCalls.signalStrength(subForSlot)) }.getOrNull()
             o.put("signalLevel", sig?.let { Hidden.getter(it, "getLevel") })
         }
         o
@@ -201,7 +207,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
     override fun getUiccInfo(): String = guard {
         val o = JSONObject().put("ok", true)
         val slots = JSONArray()
-        (Hidden.call(telephony, "getUiccSlotsInfo", arrayOf(SHELL_PACKAGE), arrayOf()) as? Array<*>)
+        (Hidden.call(telephony, SystemCalls.uiccSlotsInfo()) as? Array<*>)
             ?.forEachIndexed { idx, slot ->
                 if (slot == null) return@forEachIndexed
                 val ports = JSONArray()
@@ -222,21 +228,21 @@ class PrivilegedService : IPrivilegedService.Stub() {
         o.put("slots", slots)
 
         val cards = JSONArray()
-        (Hidden.call(telephony, "getUiccCardsInfo", arrayOf(SHELL_PACKAGE)) as? List<*>)?.forEach { c ->
+        (Hidden.call(telephony, SystemCalls.uiccCardsInfo()) as? List<*>)?.forEach { c ->
             if (c == null) return@forEach
             val cardId = Hidden.getter(c, "getCardId") as? Int
             val card = JSONObject()
                 .put("cardId", cardId)
                 .put("isEuicc", Hidden.getter(c, "isEuicc"))
-                .put("physicalSlot", Hidden.getter(c, "getPhysicalSlotIndex"))
+                .put("physicalSlot", Hidden.getter(c, "getPhysicalSlotIndex") ?: Hidden.getter(c, "getSlotIndex"))
                 .put("isRemovable", Hidden.getter(c, "isRemovable"))
                 .put("mepSupported", Hidden.getter(c, "isMultipleEnabledProfilesSupported"))
             if (Hidden.getter(c, "isEuicc") == true && cardId != null) {
-                val eid = runCatching { Hidden.call(euicc, "getEid", arrayOf(cardId, SHELL_PACKAGE)) as? String }
+                val eid = runCatching { Hidden.call(euicc, SystemCalls.eid(cardId)) as? String }
                     .getOrNull()
                 card.put("eidMasked", eid?.let { Sanitizer.maskDigits(it) })
                 card.put("availableMemoryBytes", runCatching {
-                    Hidden.call(euicc, "getAvailableMemoryInBytes", arrayOf(cardId, SHELL_PACKAGE))
+                    Hidden.call(euicc, SystemCalls.availableMemory(cardId))
                 }.getOrNull())
             }
             cards.put(card)
@@ -271,13 +277,13 @@ class PrivilegedService : IPrivilegedService.Stub() {
                 .filter { SERVICE_FILTER.containsMatchIn(it) }.sorted().joinToString("\n")
 
             id == "signatures" -> buildString {
-                appendLine("== ISub"); Hidden.dumpSignatures("com.android.internal.telephony.ISub", listOf("")).forEach(::appendLine)
+                appendLine("== ISub"); Hidden.dumpSignatures(SystemCalls.ISUB, listOf("")).forEach(::appendLine)
                 appendLine("== ITelephony (filtrato)")
-                Hidden.dumpSignatures("com.android.internal.telephony.ITelephony",
+                Hidden.dumpSignatures(SystemCalls.ITELEPHONY,
                     listOf("SimPower", "Uicc", "Euicc", "RadioPower", "ServiceState", "SimState", "Slot", "Airplane"))
                     .forEach(::appendLine)
                 appendLine("== IEuiccController")
-                Hidden.dumpSignatures("com.android.internal.telephony.euicc.IEuiccController", listOf("")).forEach(::appendLine)
+                Hidden.dumpSignatures(SystemCalls.IEUICC, listOf("")).forEach(::appendLine)
             }
 
             id == "oem_services" -> buildString {

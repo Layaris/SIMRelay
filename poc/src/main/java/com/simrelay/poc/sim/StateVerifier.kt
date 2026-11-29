@@ -29,7 +29,7 @@ enum class Target(val label: String) {
 data class Observation(
     val sub: SubscriptionSnapshot?,
     val serviceState: ServiceStateSnapshot?,
-    val time: Long = System.currentTimeMillis(),
+    val time: Long = com.simrelay.poc.core.AppClock.now(),
 )
 
 /**
@@ -81,8 +81,16 @@ object StateVerifier {
                     checks += Check("applicazioni UICC disabilitate", sub?.uiccAppsEnabled?.not(),
                         "uiccAppsEnabled=${sub?.uiccAppsEnabled}")
                 }
-                checks += Check("non registrata sulla rete", ss?.registeredCellular?.not(),
-                    ss?.let { "voce=${ServiceStateSnapshot.voiceStateLabel(it.voiceState)}" } ?: "slot non determinabile")
+                checks += when {
+                    ss != null -> Check("non registrata sulla rete", !ss.registeredCellular,
+                        "voce=${ServiceStateSnapshot.voiceStateLabel(ss.voiceState)}")
+                    // Stato per slot non leggibile (Android 11-14 senza subscription attiva nello slot,
+                    // oppure slot sconosciuto): senza subscription attiva il modem non ha credenziali
+                    // per registrarsi con questa SIM → dedotto dallo stato della subscription.
+                    sub == null || !sub.inActive -> Check("non registrata sulla rete", true,
+                        "dedotto: nessuna subscription attiva (stato di rete per slot non disponibile)")
+                    else -> Check("non registrata sulla rete", null, "slot non determinabile")
+                }
                 // Informativo: senza SIM il modem può comunque agganciarsi a una cella per le sole
                 // chiamate di emergenza; comportamento del modem non controllabile dall'app.
                 checks += Check("non in ricerca rete", ss?.searchingCellular?.not(),

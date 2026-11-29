@@ -24,11 +24,7 @@ data class EuiccResult(val resultCode: Int, val detailedCode: Int) {
 
 class EuiccResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val req = intent.getIntExtra(EXTRA_REQ, -1)
-        val result = EuiccResult(resultCode, intent.getIntExtra(EXTRA_DETAILED_CODE, 0))
-        EventLog.log("esim", "Esito switch eSIM: ${result.label()}",
-            JSONObject().put("req", req).put("resultCode", result.resultCode).put("detailed", result.detailedCode))
-        waiters.remove(req)?.complete(result)
+        deliver(intent.getIntExtra(EXTRA_REQ, -1), resultCode, intent.getIntExtra(EXTRA_DETAILED_CODE, 0))
     }
 
     companion object {
@@ -37,6 +33,16 @@ class EuiccResultReceiver : BroadcastReceiver() {
         private const val EXTRA_DETAILED_CODE = "android.telephony.euicc.extra.EMBEDDED_SUBSCRIPTION_DETAILED_CODE"
         private val counter = AtomicInteger(100)
         private val waiters = ConcurrentHashMap<Int, CompletableDeferred<EuiccResult>>()
+
+        /** Consegna l'esito alla richiesta in attesa (anche usato dai test con un eUICC simulato). */
+        fun deliver(req: Int, resultCode: Int, detailedCode: Int) {
+            val result = EuiccResult(resultCode, detailedCode)
+            EventLog.log("esim", "Esito switch eSIM: ${result.label()}",
+                JSONObject().put("req", req).put("resultCode", result.resultCode).put("detailed", result.detailedCode))
+            waiters.remove(req)?.complete(result)
+        }
+
+        fun requestIdOf(intent: Intent): Int = intent.getIntExtra(EXTRA_REQ, -1)
 
         /** PendingIntent esplicito e MUTABLE: il sistema aggiunge gli extra con il dettaglio. */
         fun newRequest(context: Context): Pair<PendingIntent, CompletableDeferred<EuiccResult>> {

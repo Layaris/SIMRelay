@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!--
+          SOLO build debug: comandi di test via ADB.
+          Protetto da android.permission.DUMP (posseduto dall'utente shell/ADB, non dalle app):
+          nessun'altra app installata può inviare comandi.
+        -->
+        <receiver
+            android:name=".debug.DebugCommandReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.simrelay.poc.DEBUG" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

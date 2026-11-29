@@ -32,7 +32,7 @@ object EventLog {
 
     fun log(type: String, message: String, data: JSONObject = JSONObject()) {
         val line = JSONObject()
-            .put("t", System.currentTimeMillis())
+            .put("t", AppClock.now())
             .put("type", type)
             .put("msg", Sanitizer.sanitize(message))
             .put("data", JSONObject(Sanitizer.sanitize(data.toString())))

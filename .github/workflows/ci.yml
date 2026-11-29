@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Test JVM + Robolectric (API 30-37) e build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test unitari, compatibilità API nascoste, componenti, UI
+        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Build APK debug
+        run: ./gradlew :poc:assembleDebug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poc-debug-apk
+          path: poc/build/outputs/apk/debug/poc-debug.apk
+
+  emulator-e2e:
+    name: E2E emulatore API ${{ matrix.api }}
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # 37.0 = Android 17 (il pacchetto SDK si chiama android-37.0)
+        api: ['34', '35', '36', '37.0']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Abilita KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build APK debug
+        run: ./gradlew :poc:assembleDebug
+      - name: Scarica Shizuku (release ufficiale)
+        run: |
+          curl -fsSL -o shizuku.apk \
+            https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk
+      - name: Emulatore + test end-to-end
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
+          script: scripts/e2e/run-e2e.sh --shizuku-apk shizuku.apk --with-cycle | tee e2e-${{ matrix.api }}.log; ! grep -q '^FAIL' e2e-${{ matrix.api }}.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-api-${{ matrix.api }}
+          path: e2e-*.log

@@ -96,8 +96,13 @@ data class CycleState(
     val results: List<SimCycleResult> = emptyList(),
     val finishedAt: Long? = null,
     val outcome: String? = null,
+    /** Tentativi del watchdog di spegnere una SIM rimasta accesa dopo la fine del ciclo. */
+    val safetyAttempts: Int = 0,
 ) {
     val finished get() = finishedAt != null
+
+    /** Ciclo interrotto oppure terminato lasciando accesa una SIM attivata dal ciclo. */
+    val needsRecovery get() = !finished || enabledByUsKey != null
 
     fun toJson(): String = JSONObject()
         .put("id", id).put("trigger", trigger).put("startedAt", startedAt)
@@ -106,6 +111,7 @@ data class CycleState(
         .put("enabledByUsKey", enabledByUsKey).put("enabledAt", enabledAt)
         .put("results", JSONArray(results.map { it.toJson() }))
         .put("finishedAt", finishedAt).put("outcome", outcome)
+        .put("safetyAttempts", safetyAttempts)
         .toString()
 
     companion object {
@@ -122,6 +128,7 @@ data class CycleState(
                     results = (0 until res.length()).map { i -> SimCycleResult.fromJson(res.getJSONObject(i)) },
                     finishedAt = if (o.isNull("finishedAt")) null else o.optLong("finishedAt"),
                     outcome = if (o.isNull("outcome")) null else o.optString("outcome"),
+                    safetyAttempts = o.optInt("safetyAttempts", 0),
                 )
             }.getOrNull()
         }

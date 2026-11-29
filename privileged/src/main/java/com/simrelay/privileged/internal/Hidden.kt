@@ -39,30 +39,39 @@ internal object Hidden {
     }
 
     /**
-     * Invoca il primo overload di [name] il cui numero di parametri coincide con una delle
+     * Risolve l'overload di [name] su [cls] compatibile con la prima lista di argomenti
+     * candidata (nell'ordine fornito). Restituisce null se nessun candidato è compatibile.
+     * Separato da [call] per poter verificare le firme su ogni versione di Android nei test.
+     */
+    fun resolve(cls: Class<*>, name: String, candidates: List<Array<Any?>>): Pair<Method, Array<Any?>>? {
+        val methods = cls.methods.filter { it.name == name && !Modifier.isStatic(it.modifiers) }
+        for (args in candidates) {
+            val m = methods.firstOrNull { it.parameterCount == args.size && compatible(it, args) } ?: continue
+            return m to args
+        }
+        return null
+    }
+
+    /**
+     * Invoca il primo overload di [name] il cui elenco di parametri è compatibile con una delle
      * liste di argomenti candidate, nell'ordine fornito.
      */
     fun call(target: Any, name: String, vararg candidates: Array<Any?>): Any? {
-        val methods = target.javaClass.methods.filter { it.name == name && !Modifier.isStatic(it.modifiers) }
-        if (methods.isEmpty()) {
-            throw NoSuchMethodException("$name non presente su ${target.javaClass.name}")
+        val resolved = resolve(target.javaClass, name, candidates.toList())
+        if (resolved == null) {
+            val present = target.javaClass.methods.filter { it.name == name }
+            throw NoSuchMethodException(
+                if (present.isEmpty()) "$name non presente su ${target.javaClass.name}"
+                else "Nessun overload compatibile per $name. Firme sul dispositivo: " +
+                    present.joinToString { signature(it) }
+            )
         }
-        val errors = mutableListOf<String>()
-        for (args in candidates) {
-            val m = methods.firstOrNull { it.parameterCount == args.size && compatible(it, args) } ?: continue
-            try {
-                return m.invoke(target, *args)
-            } catch (e: java.lang.reflect.InvocationTargetException) {
-                throw e.targetException ?: e
-            } catch (e: IllegalArgumentException) {
-                errors += "${signature(m)}: ${e.message}"
-            }
+        val (m, args) = resolved
+        try {
+            return m.invoke(target, *args)
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            throw e.targetException ?: e
         }
-        throw NoSuchMethodException(
-            "Nessun overload compatibile per $name. Firme sul dispositivo: " +
-                methods.joinToString { signature(it) } +
-                if (errors.isNotEmpty()) " Errori: $errors" else ""
-        )
     }
 
     private fun compatible(m: Method, args: Array<Any?>): Boolean =
