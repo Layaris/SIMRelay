@@ -94,6 +94,12 @@ Nessun errore `NewApi` dopo le correzioni. Avvisi residui intenzionali e documen
 | 8 | Verifica finale segnalava come anomalia una SIM non più presente | Falso allarme nel report | Progettazione test | Verifica solo delle SIM presenti |
 | 9 | Conteggio SMS dalla sola registrazione | SMS persi nel report | Progettazione test | Finestra dall'attivazione allo spegnimento, duplicati esclusi |
 | 10 | Tipi di foreground service API 34 usati su API 30–33 | Avvio del servizio a rischio su Android 11–13 | Lint | Avvio senza tipo prima di Android 14 |
+| 11 | **Crash all'avvio dell'app**: race tra l'arrivo del binder Shizuku (thread binder) e `checkSelfPermission()` nell'`Application.onCreate` (`IllegalStateException: binder haven't been received`) | Crash a ripetizione, tipicamente al boot quando Shizuku invia il binder | [EMU] logcat `FATAL EXCEPTION` | Stato del motore tollerante: errore transitorio = "non pronto", ricalcolato all'arrivo del binder |
+| 12 | Timeout di 15 s per il collegamento al servizio privilegiato | Primo avvio dopo il boot o sotto carico: operazioni fallite | [EMU] `TimeoutCancellationException` | Timeout 90 s e nuovo tentativo al successivo utilizzo |
+| 13 | Due richieste contemporanee avviavano due collegamenti: la prima restava in attesa per sempre | Blocchi del ciclo o della UI | Analisi del punto 12 | Collegamento in corso condiviso tra le richieste |
+| 14 | `runCatching` intercettava l'annullamento della coroutine | Servizio fermato a metà: il ciclo proseguiva sulla SIM successiva | Revisione durante l'E2E | Annullamento propagato, SIM corrente spenta in modo non annullabile (nuovo test) |
+| 15 | Controllo post-riavvio: "0 SIM disponibili" quando in realtà la lettura era fallita | Report non veritiero | [EMU] registro eventi | Errore di lettura riportato esplicitamente |
+| 16 | Versione del servizio privilegiato fissa (1) | Dopo un aggiornamento dell'app Shizuku poteva riusare il servizio della versione precedente | [EMU] + sorgente Shizuku | Versione derivata dalla data di installazione dell'APK (raccomandazione Shizuku) |
 
 ## 4. Test end-to-end su emulatore [EMU]
 

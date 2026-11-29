@@ -26,13 +26,9 @@ import kotlin.system.exitProcess
  */
 class PrivilegedService : IPrivilegedService.Stub() {
 
-    init {
-        // Nel processo app_process le restrizioni hidden-API normalmente non si applicano;
-        // l'esenzione esplicita è una protezione aggiuntiva per build OEM diverse.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching { org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("L") }
-        }
-    }
+    // Nessuna libreria di bypass delle hidden API: nei processi avviati con app_process (come
+    // questo e lo stesso server Shizuku) le restrizioni non vengono applicate dal runtime.
+    // Rimossa HiddenApiBypass: ~2 s di inizializzazione e accessi non sicuri al class loader.
 
     private val isub by lazy { Hidden.asInterface(SystemCalls.ISUB, "isub") }
     private val telephony by lazy { Hidden.asInterface(SystemCalls.ITELEPHONY, "phone") }

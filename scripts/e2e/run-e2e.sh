@@ -2,7 +2,9 @@
 # Test end-to-end della PoC su emulatore o dispositivo reale (build debug).
 #
 # Uso:
-#   scripts/e2e/run-e2e.sh [--shizuku-apk path.apk] [--skip-install] [--with-cycle] [--with-doze] [--with-reboot]
+#   scripts/e2e/run-e2e.sh [--apk poc.apk] [--shizuku-apk path.apk] [--skip-install] [--with-cycle] [--with-doze] [--with-reboot]
+#   (--apk: default build debug; consigliata la build di collaudo minificata: ./gradlew :poc:assembleE2e
+#    → poc/build/outputs/apk/e2e/poc-e2e.apk)
 #
 # Prerequisiti: un solo dispositivo collegato (o ANDROID_SERIAL), APK debug compilato.
 # Sul dispositivo reale: Shizuku installato; lo script lo avvia via ADB.
@@ -21,6 +23,7 @@ while [ $# -gt 0 ]; do
     --with-cycle) WITH_CYCLE=1 ;;
     --with-reboot) WITH_REBOOT=1 ;;
     --with-doze) WITH_DOZE=1 ;;
+    --apk) APK="$2"; shift ;;
     *) echo "argomento sconosciuto: $1"; exit 2 ;;
   esac; shift
 done

@@ -25,6 +25,21 @@ android {
             // keystore dedicato (vedi README) e non committarlo.
             signingConfig = signingConfigs.getByName("debug")
         }
+        // Build di collaudo: identica alla release (R8, risorse ridotte) + ricevitore dei comandi
+        // di test via ADB. Usata dagli script E2E. Mai da distribuire.
+        create("e2e") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            proguardFile("proguard-e2e.pro")
+            isDebuggable = true // consente run-as per leggere il registro eventi dagli script
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    sourceSets {
+        getByName("e2e") {
+            java.srcDir("src/debug/java")
+            manifest.srcFile("src/debug/AndroidManifest.xml")
+        }
     }
     buildFeatures {
         compose = true

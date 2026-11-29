@@ -35,7 +35,6 @@ kotlin {
 
 dependencies {
     api(libs.shizuku.api)
-    implementation(libs.hiddenapibypass)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
     testImplementation(libs.json)

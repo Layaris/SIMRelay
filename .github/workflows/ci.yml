@@ -23,8 +23,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Test unitari, compatibilità API nascoste, componenti, UI
         run: ./gradlew testDebugUnitTest --stacktrace
-      - name: Build APK debug
-        run: ./gradlew :poc:assembleDebug
+      - name: Build APK debug e release (minificata)
+        run: ./gradlew :poc:assembleDebug :poc:assembleRelease
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -34,8 +34,10 @@ jobs:
             **/build/test-results/
       - uses: actions/upload-artifact@v4
         with:
-          name: poc-debug-apk
-          path: poc/build/outputs/apk/debug/poc-debug.apk
+          name: poc-apk
+          path: |
+            poc/build/outputs/apk/debug/poc-debug.apk
+            poc/build/outputs/apk/release/poc-release.apk
 
   emulator-e2e:
     name: E2E emulatore API ${{ matrix.api }}
@@ -60,8 +62,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Build APK debug
-        run: ./gradlew :poc:assembleDebug
+      - name: Build APK di collaudo (release minificata + comandi di test)
+        run: ./gradlew :poc:assembleE2e
       - name: Scarica Shizuku (release ufficiale)
         run: |
           curl -fsSL -o shizuku.apk \
@@ -74,7 +76,7 @@ jobs:
           target: default
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
-          script: scripts/e2e/run-e2e.sh --shizuku-apk shizuku.apk --with-cycle | tee e2e-${{ matrix.api }}.log; ! grep -q '^FAIL' e2e-${{ matrix.api }}.log
+          script: scripts/e2e/run-e2e.sh --apk poc/build/outputs/apk/e2e/poc-e2e.apk --shizuku-apk shizuku.apk --with-cycle --with-doze | tee e2e-${{ matrix.api }}.log; ! grep -q '^FAIL' e2e-${{ matrix.api }}.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
