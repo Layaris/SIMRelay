@@ -11,6 +11,7 @@ import com.simrelay.poc.sim.SimController
 import com.simrelay.poc.sim.Target
 import com.simrelay.privileged.EngineStatus
 import com.simrelay.privileged.PrivilegedClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -53,7 +54,14 @@ class CycleRunner(
 
         config.simKeys.forEachIndexed { index, key ->
             save(state!!.copy(currentIndex = index, phase = "sim ${index + 1}/${config.simKeys.size}"))
-            val result = runCatching { runOne(key, config) }.getOrElse { e ->
+            val result = try {
+                runOne(key, config)
+            } catch (e: CancellationException) {
+                // Servizio fermato a metà ciclo: spegnimento garantito, poi interruzione.
+                // Lo stato resta "non terminato" e verrà chiuso dal recupero.
+                withContext(NonCancellable) { disableAndVerify(key, config.method, null) }
+                throw e
+            } catch (e: Exception) {
                 EventLog.log("cycle", "Errore imprevisto su SIM: ${e.message}")
                 // Garanzia: tentativo di spegnimento anche in caso di eccezione
                 withContext(NonCancellable) { disableAndVerify(key, config.method, null) }

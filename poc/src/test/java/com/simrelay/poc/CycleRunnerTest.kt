@@ -15,10 +15,12 @@ import com.simrelay.poc.fake.FakeSim
 import com.simrelay.poc.sim.ControlMethod
 import com.simrelay.poc.sim.SimController
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.After
@@ -236,6 +238,25 @@ class CycleRunnerTest {
         assertTrue(st.results[0].toString(), st.results[0].registered && st.results[0].disabledVerified)
         assertEquals(listOf("switch:2:3:0", "switch:2:-1:0"), e.fake.calls)
         assertFalse(e3.profileEnabled)
+    }
+
+    @Test
+    fun cancellationMidCycleDisablesCurrentSimAndStops() = runTest {
+        val s1 = physical(1, 0)
+        val s2 = physical(2, 1)
+        val e = env(s1, s2)
+        val job = launch { e.runner.run(CycleConfig(listOf(s1.key, s2.key), holdMinutes = 10), "test") }
+        advanceTimeBy(5 * 60_000) // durante la permanenza della prima SIM
+        assertTrue(s1.active)
+        job.cancelAndJoin()
+
+        assertFalse("SIM corrente spenta anche se il servizio viene fermato", s1.active)
+        assertTrue("seconda SIM mai toccata", e.fake.calls.none { it.startsWith("uicc:2") })
+        val st = CycleState.fromJson(Prefs(app).cycleStateJson)!!
+        assertFalse(st.finished)
+        assertNull(st.enabledByUsKey)
+        assertEquals("chiuso senza azioni", e.runner.recover("riavvio servizio"))
+        assertFalse(CycleState.fromJson(Prefs(app).cycleStateJson)!!.needsRecovery)
     }
 
     @Test

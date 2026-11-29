@@ -84,13 +84,25 @@ class PrivilegedClient private constructor(private val appContext: Context) {
         runCatching { appContext.packageManager.getPackageInfo(pkg, 0).versionName }.getOrNull()
     }
 
+    /**
+     * Stato del motore. Tollerante alle race di Shizuku: il binder arriva su un thread binder
+     * mentre l'app si avvia, e tra pingBinder() e checkSelfPermission() l'interfaccia del
+     * servizio può non essere ancora pronta (IllegalStateException "binder haven't been
+     * received", osservata sull'emulatore: crash all'avvio). In quel caso lo stato è
+     * NOT_RUNNING e viene ricalcolato dal listener di binder ricevuto.
+     */
     fun refreshStatus(): EngineStatus {
-        val s = when {
-            !Shizuku.pingBinder() -> if (isShizukuInstalled()) EngineStatus.NOT_RUNNING else EngineStatus.NOT_INSTALLED
-            Shizuku.isPreV11() -> EngineStatus.NOT_RUNNING
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> EngineStatus.READY
-            Shizuku.shouldShowRequestPermissionRationale() -> EngineStatus.PERMISSION_DENIED
-            else -> EngineStatus.PERMISSION_REQUIRED
+        val s = try {
+            when {
+                !Shizuku.pingBinder() -> if (isShizukuInstalled()) EngineStatus.NOT_RUNNING else EngineStatus.NOT_INSTALLED
+                Shizuku.isPreV11() -> EngineStatus.NOT_RUNNING
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> EngineStatus.READY
+                Shizuku.shouldShowRequestPermissionRationale() -> EngineStatus.PERMISSION_DENIED
+                else -> EngineStatus.PERMISSION_REQUIRED
+            }
+        } catch (e: RuntimeException) {
+            // IllegalStateException (binder non ancora pronto) o binder morto durante la chiamata
+            EngineStatus.NOT_RUNNING
         }
         _status.value = s
         return s
@@ -100,8 +112,12 @@ class PrivilegedClient private constructor(private val appContext: Context) {
     fun serverUid(): Int? = runCatching { Shizuku.getUid() }.getOrNull()
 
     fun requestPermission(requestCode: Int = 1001) {
-        if (Shizuku.pingBinder() && Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            Shizuku.requestPermission(requestCode)
+        try {
+            if (Shizuku.pingBinder() && Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                Shizuku.requestPermission(requestCode)
+            }
+        } catch (_: RuntimeException) {
+            refreshStatus()
         }
     }
 

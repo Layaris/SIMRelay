@@ -9,17 +9,19 @@ SMS a basso consumo:
 - li inoltra al telefono principale;
 - le rispegne.
 
-## Stato attuale: fase 1–3 (ricerca + proof of concept)
+## Stato attuale: fase 1–3 (ricerca + proof of concept, testata in simulazione)
 
 | Fase | Stato |
 |---|---|
 | 1. Ricerca tecnica | ✅ [docs/01-ricerca-tecnica.md](docs/01-ricerca-tecnica.md) |
 | 2. Analisi S24 Plus via ADB | ⏳ script pronto (`scripts/adb/diagnose.sh`), dispositivo non ancora collegato |
-| 3. Proof of concept | ✅ compilata · ⏳ test sul dispositivo: [docs/03-poc-piano-test.md](docs/03-poc-piano-test.md) |
+| 3. Proof of concept | ✅ compilata · ✅ 199 test automatici (API 30–37) · ✅ E2E su emulatore Android 16 · ⏳ test sul dispositivo reale: [docs/03-poc-piano-test.md](docs/03-poc-piano-test.md) · report: [docs/04-report-test.md](docs/04-report-test.md) |
 | 4–6. Verifica controllo SIM, confronto motori, scelta architettura | 📝 preliminare: [docs/02-architettura.md](docs/02-architettura.md) |
 | 7+. Inoltro, coda offline, interfaccia completa… | da iniziare dopo i test PoC |
 
-**Nessuna funzionalità è stata ancora verificata su un dispositivo reale.**
+**Nessuna funzionalità è stata ancora verificata su un dispositivo reale.** I test eseguiti
+(JVM, Robolectric sui framework AOSP 30–37, emulatore Android 16) usano modem e SIM simulati e
+non riproducono One UI né SIM/eSIM reali.
 
 ## Come funziona il controllo SIM (in sintesi)
 
@@ -42,6 +44,8 @@ UICC, registrazione su rete cellulare. L'esito "ok" di un comando non basta.
 privileged/   componente Shizuku (AIDL + UserService), modelli, sanitizzazione — riusabile dall'app finale
 poc/          app proof of concept (Compose): dispositivo, SIM, test ciclo, diagnostica
 scripts/adb/  diagnose / setup / doze-test / logcat (bash + PowerShell)
+scripts/e2e/  test end-to-end automatici (emulatore o telefono collegato)
+.github/      CI: test JVM/Robolectric + E2E su emulatori API 34/35/36/37
 docs/         ricerca, architettura, piano di test
 ```
 
@@ -51,7 +55,8 @@ Requisiti: JDK 17+ (testato con JDK 21) e Android SDK con platform 36.
 
 ```bash
 ./gradlew :poc:assembleDebug        # APK: poc/build/outputs/apk/debug/poc-debug.apk
-./gradlew testDebugUnitTest          # test unitari JVM
+./gradlew testDebugUnitTest          # 199 test: JVM + Robolectric su API 30-37
+scripts/e2e/run-e2e.sh --shizuku-apk shizuku.apk --with-cycle   # E2E su emulatore/telefono
 ```
 
 ## Regole di sicurezza del progetto

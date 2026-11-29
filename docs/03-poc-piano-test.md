@@ -1,9 +1,9 @@
 # 03 — Proof of concept: installazione e piano di test
 
-> **Nessun test è stato ancora eseguito su un dispositivo reale.** La PoC è stata compilata e la
-> sua logica pura è coperta da test unitari JVM (16 test: verificatore di stato, sanitizzazione,
-> parsing, serializzazione dello stato del ciclo). Ogni riga della matrice qui sotto resta
-> **NON ESEGUITO** finché non viene provata sul Galaxy S24 Plus.
+> **Nessun test è stato ancora eseguito su un dispositivo reale.** La PoC è coperta da 199 test
+> automatici (JVM + Robolectric su API 30–37) e da test end-to-end su emulatore Android 16
+> (vedi `04-report-test.md`). Ogni riga della matrice qui sotto resta **NON ESEGUITO** finché
+> non viene provata sul Galaxy S24 Plus.
 
 ## 1. Prerequisiti
 
@@ -33,6 +33,16 @@
 3. Apri **SIM Relay PoC** → *Dispositivo* → **Concedi permesso** (Shizuku).
 4. Sempre in *Dispositivo* verifica che i permessi risultino concessi e, su Samsung:
    Impostazioni → Batteria → Limiti utilizzo in background → aggiungi la PoC a **App mai in sospensione**.
+
+## 2b. Test automatici con un comando (opzionale)
+
+Con il telefono collegato e la build debug installabile:
+```bash
+scripts/e2e/run-e2e.sh --with-cycle
+```
+Lo script avvia Shizuku, verifica l'identità shell, spegne e riaccende la prima SIM con due
+metodi verificando lo stato reale, prova la modalità aereo ed esegue un ciclo completo di 1 minuto.
+Stampa un riepilogo PASS/FAIL. **Attenzione:** interrompe temporaneamente la prima SIM.
 
 ## 3. Prima raccolta dati (senza modificare nulla)
 

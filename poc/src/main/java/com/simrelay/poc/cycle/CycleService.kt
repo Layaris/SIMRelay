@@ -123,9 +123,15 @@ class CycleService : Service() {
         }
         EventLog.log("boot", "Shizuku disponibile ${waited}s dopo il controllo post-avvio (uid server ${client.serverUid()})")
         val sim = SimController(this)
-        val subs = runCatching { sim.subscriptions() }.getOrNull()
+        val subsResult = runCatching { sim.subscriptions() }
+        val subs = subsResult.getOrElse { e ->
+            // Mai riportare "0 SIM" quando in realtà la lettura è fallita.
+            EventLog.log("boot", "Lettura stato SIM dopo il riavvio FALLITA: ${e.javaClass.simpleName}: ${e.message}")
+            recoverIfNeeded("riavvio del dispositivo")
+            return
+        }
         val arr = JSONArray()
-        subs?.subscriptions?.filter { it.inAvailable }?.forEach { s ->
+        subs.subscriptions.filter { it.inAvailable }.forEach { s ->
             val ss = sim.serviceState(s.slotIndex)
             arr.put(JSONObject().put("key", s.key).put("label", s.label).put("active", s.inActive)
                 .put("uiccAppsEnabled", s.uiccAppsEnabled).put("registered", ss?.registeredCellular))
