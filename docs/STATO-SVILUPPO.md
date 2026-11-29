@@ -44,8 +44,10 @@ Leggi prima `AGENTS.md` (regole), poi questo file. Specifica del cliente: `docs/
 
 ## Rilasci
 - APK di collaudo: GitHub Release `v0.2.0-poc` → `simrelay-poc.apk`, creata dal workflow
-  `.github/workflows/release.yml` al push di un tag `v*` (le sessioni cloud non possono creare release
-  via API: fare `git tag vX.Y.Z-poc && git push origin vX.Y.Z-poc`).
+  `.github/workflows/release.yml` al push di un tag `v*`. Le sessioni cloud di Claude **non** possono creare release né fare push di tag
+  (HTTP 403): il tag lo crea il titolare (GitHub → Releases → Draft a new release → tag `v0.2.0-poc`,
+  oppure `git push origin v0.2.0-poc` da un PC). In alternativa l'APK è l'artifact `poc-apk` di ogni run CI.
+  Ultimo APK consegnato all'utente: inviato direttamente in chat (build debug del commit corrente).
 
 ## Note di ambiente (sessioni cloud)
 - `local.properties`: `sdk.dir=/opt/android-sdk` (non versionato). Maven Central può dare 429:

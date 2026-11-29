@@ -4,8 +4,8 @@ Valido per qualsiasi telefono Android 11+ (riferimento: Galaxy S24+). Durata: 20
 Serve una rete **Wi-Fi** (per avviare Shizuku senza computer).
 
 ## A. Installazione dell'app
-1. Scarica `simrelay-poc.apk` dall'ultima release:
-   https://github.com/Layaris/SIMRelay/releases/latest
+1. Scarica l'APK: dall'ultima release (https://github.com/Layaris/SIMRelay/releases/latest, file
+   `simrelay-poc.apk`) oppure dal file inviato dallo sviluppatore (`poc-debug.apk`).
 2. Apri il file scaricato → se richiesto, consenti l'installazione da questa fonte → **Installa**.
 3. **Android 15 o successivo** (S24 con One UI 7/8): Impostazioni → App → **SIM Relay PoC** → menu ⋮
    in alto a destra → **Consenti impostazioni con restrizioni** (senza questo il permesso SMS è bloccato).
