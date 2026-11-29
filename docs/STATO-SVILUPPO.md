@@ -43,9 +43,9 @@ Leggi prima `AGENTS.md` (regole), poi questo file. Specifica del cliente: `docs/
 4. Scheduling definitivo (orari locali, ora legale, intervalli), procedura guidata, UI completa IT/EN, backup.
 
 ## Rilasci
-- APK di collaudo: GitHub Release `v0.2.0-poc` → `simrelay-poc.apk` (build debug, contiene il collaudo
-  automatico). Per pubblicarne una nuova: `./gradlew :poc:assembleDebug` e caricare
-  `poc/build/outputs/apk/debug/poc-debug.apk` come asset di una nuova release.
+- APK di collaudo: GitHub Release `v0.2.0-poc` → `simrelay-poc.apk`, creata dal workflow
+  `.github/workflows/release.yml` al push di un tag `v*` (le sessioni cloud non possono creare release
+  via API: fare `git tag vX.Y.Z-poc && git push origin vX.Y.Z-poc`).
 
 ## Note di ambiente (sessioni cloud)
 - `local.properties`: `sdk.dir=/opt/android-sdk` (non versionato). Maven Central può dare 429:
