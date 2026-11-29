@@ -18,6 +18,12 @@ class SanitizerTest {
         assertTrue(out.contains("89"))
     }
 
+    @Test fun hexKeysAreNotMasked() {
+        val out = Sanitizer.sanitize("subs=d45aeeed6312345667:SIM imsi=222015551234567")
+        assertTrue(out, out.contains("d45aeeed6312345667"))
+        assertFalse(out.contains("222015551234567"))
+    }
+
     @Test fun maskPhoneShowsOnlyLastThreeDigits() {
         assertEquals("•••567", Sanitizer.maskPhone("+39 333 1234567"))
         assertEquals(null, Sanitizer.maskPhone(null))

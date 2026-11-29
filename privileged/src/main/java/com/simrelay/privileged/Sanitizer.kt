@@ -14,7 +14,9 @@ import java.security.MessageDigest
  */
 object Sanitizer {
 
-    private val longDigits = Regex("""\d{7,}""")
+    // Cifre non adiacenti a caratteri esadecimali: le chiavi/impronte esadecimali (es. chiave
+    // stabile della SIM) non vanno mascherate, numeri di telefono/ICCID/IMSI sì.
+    private val longDigits = Regex("""(?<![0-9A-Fa-f])\d{7,}(?![0-9A-Fa-f])""")
     private val phoneLike = Regex("""\+\d[\d \-]{6,}\d""")
     private val iccidHex = Regex("""\b89[0-9A-Fa-f]{16,20}\b""")
 
