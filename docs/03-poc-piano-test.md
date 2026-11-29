@@ -44,6 +44,18 @@ Lo script avvia Shizuku, verifica l'identità shell, spegne e riaccende la prima
 metodi verificando lo stato reale, prova la modalità aereo ed esegue un ciclo completo di 1 minuto.
 Stampa un riepilogo PASS/FAIL. **Attenzione:** interrompe temporaneamente la prima SIM.
 
+### Collaudo delle chiamate privilegiate senza Shizuku
+
+Con il solo cavo USB (o debug wireless) si può collaudare subito il cuore tecnico (lettura SIM,
+spegnimento e accensione con verifica, modalità aereo) eseguendo il servizio privilegiato
+dalla shell ADB, senza installare Shizuku:
+```bash
+./gradlew :poc:assembleE2e
+scripts/e2e/cli-e2e.sh --power
+```
+L'esito "spegnimento non eseguito dal modem" non è un errore dell'app: indica che quel metodo
+non è supportato dal modem (vedi `canDisablePhysicalSubscription` nel riepilogo).
+
 ## 3. Prima raccolta dati (senza modificare nulla)
 
 1. *SIM* → controlla l'elenco: per ogni SIM sono indicati tipo, slot, porta, attiva, UICC

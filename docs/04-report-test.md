@@ -18,12 +18,14 @@
 |---|---|
 | JVM | OpenJDK 21, JUnit 4 |
 | Robolectric | 4.18.1, framework AOSP per API **30, 31, 32, 33, 34, 35, 36, 37** (Android 11 → 17) |
-| Emulatore | Android Emulator 37.3.10, immagine `system-images;android-36;default;x86_64` (Android 16, AOSP), 4 core, 4 GB, `-accel off` (TCG). Boot a freddo: circa 28 minuti |
+| Emulatore Android 16 | Android Emulator 37.3.10, `system-images;android-36;default;x86_64` (AOSP), 4 core, 4 GB, `-accel off` (TCG). Boot a freddo: circa 28 minuti |
+| Emulatore Android 17 | stessa configurazione con `system-images;android-37.0;default;x86_64` (vedi sezione 4.7) |
 | Shizuku | v13.6.0 (release ufficiale RikkaApps) |
 
 L'ambiente cloud non ha KVM (macchina virtuale senza virtualizzazione annidata). L'emulatore
-funziona solo in emulazione software, molto più lenta. Per questo l'emulatore è stato usato
-per Android 16 e le altre versioni sono coperte con Robolectric. La CI GitHub
+funziona solo in emulazione software, molto più lenta, e ogni sessione è limitata a 2 ore.
+Per questo l'emulatore è stato usato per Android 16 e 17; le altre versioni sono coperte con
+Robolectric. La CI GitHub
 (`.github/workflows/ci.yml`) esegue gli stessi test E2E su emulatori accelerati API 34, 35,
 36 e 37.0.
 
@@ -45,12 +47,13 @@ binder del servizio privilegiato trovi un overload compatibile e che i getter ne
 
 | Suite | Livelli API | Test | Esito |
 |---|---|---|---|
-| CycleRunnerTest: ciclo completo contro un dispositivo simulato, in tempo virtuale | 30, 34, 36, 37 | 48 | ✅ |
+| CycleRunnerTest: ciclo completo contro un dispositivo simulato, in tempo virtuale | 30, 34, 36, 37 | 64 | ✅ |
 | SimControllerTest: eSIM, porte MEP, alimentazione SIM, timeout | 30, 36, 37 | 18 | ✅ |
 | SmsReceiverTest: PDU SMS-DELIVER reali | 30, 33, 34, 35, 36, 37 | 36 | ✅ |
 | ReceiversAndSchedulerTest: boot, allarmi esatti/inesatti/sveglia | 30, 31, 34, 35, 36, 37 | 42 | ✅ |
 | UiSmokeTest: avvio UI e navigazione tra le schede | 30, 31, 34, 36, 37 | 5 | ✅ |
 | StateVerifierTest, CycleStateTest, SanitizerTest, SimJsonTest [JVM] | — | 18 | ✅ |
+| **Totale** | | **215** | **✅ 0 falliti** |
 
 Scenari coperti dal ciclo simulato:
 - attivazione sequenziale con verifica della registrazione e della disattivazione, mai due SIM accese insieme;
@@ -63,7 +66,10 @@ Scenari coperti dal ciclo simulato:
 - recupero dopo un crash o un riavvio con SIM accesa; recupero rimandato se Shizuku manca;
 - conteggio SMS nella finestra di attività, duplicati esclusi;
 - eSIM tramite cambio profilo, senza cancellazioni;
-- Android 11–14 senza stato di rete per slot: spegnimento verificato per deduzione.
+- Android 11–14 senza stato di rete per slot: spegnimento verificato per deduzione;
+- annullamento del servizio a metà ciclo: SIM corrente spenta, ciclo interrotto, stato recuperabile;
+- metodo automatico: alimentazione SIM su modem senza supporto UICC dinamico, profilo per le eSIM;
+- comando UICC ignorato dal modem (comportamento reale dell'emulatore): rilevato dalla verifica.
 
 Scenari SMS con PDU reali:
 - GSM 7-bit da numero internazionale (numero mascherato nel log);
@@ -100,6 +106,9 @@ Nessun errore `NewApi` dopo le correzioni. Avvisi residui intenzionali e documen
 | 14 | `runCatching` intercettava l'annullamento della coroutine | Servizio fermato a metà: il ciclo proseguiva sulla SIM successiva | Revisione durante l'E2E | Annullamento propagato, SIM corrente spenta in modo non annullabile (nuovo test) |
 | 15 | Controllo post-riavvio: "0 SIM disponibili" quando in realtà la lettura era fallita | Report non veritiero | [EMU] registro eventi | Errore di lettura riportato esplicitamente |
 | 16 | Versione del servizio privilegiato fissa (1) | Dopo un aggiornamento dell'app Shizuku poteva riusare il servizio della versione precedente | [EMU] + sorgente Shizuku | Versione derivata dalla data di installazione dell'APK (raccomandazione Shizuku) |
+| 17 | Timestamp numerici mascherati nel registro eventi | Ora degli SMS persa | [EMU] SMS reale | Sanitizzazione dei soli valori testuali (nuovo test) |
+| 18 | `setUiccApplicationsEnabled` accettato ma ignorato dal modem quando non supportato | Falso "spento" senza verifica | [EMU] + AOSP | Lettura di `canDisablePhysicalSubscription`, metodo Automatico, avviso (3 nuovi test) |
+| 19 | HiddenApiBypass: dipendenza inutile nei processi `app_process`, circa 2 s di avvio | Avvio del servizio più lento, accessi non sicuri | [EMU] log | Dipendenza rimossa |
 
 ## 4. Test end-to-end su emulatore [EMU]
 
@@ -170,6 +179,25 @@ misurato sul Galaxy S24 Plus (diagnostica `canDisablePhysicalSubscription` + tes
 
 ✅ Fallback pienamente controllabile come shell. Come previsto non equivale al controllo per
 singola SIM: agisce su tutte le linee insieme.
+
+### 4.6 Ricezione SMS (SMS iniettati nel modem dell'emulatore)
+
+| Prova | Esito | Dettaglio |
+|---|---|---|
+| SMS singolo (31 caratteri) | ✅ | evento con subId 1 e slot 0 corretti, mittente mascherato (`•••567`), **contenuto assente** dal registro (incluso il codice numerico del testo) |
+| SMS lungo Unicode (italiano accentato + arabo + simboli) | ✅ | **3 parti ricomposte in un solo evento**, 166 caratteri, identici al testo salvato da Android nel database SMS di sistema |
+| Ordine di consegna | ✅ | prima l'app SMS predefinita (`SMS_DELIVER`), poi la PoC (`SMS_RECEIVED`); SMS originale lasciato intatto nell'app Messaggi |
+
+Bug emerso e corretto: il campo `smsTimestamp` veniva mascherato dal sanitizzatore, perché un
+numero di 13 cifre veniva scambiato per un numero di telefono. Ora sono sanitizzati solo i
+valori testuali (bug 17).
+
+### 4.7 Allarme esatto in Doze profondo
+
+- **Android 16:** pianificazione riuscita (`setExactAndAllowWhileIdle`, permesso concesso), Doze
+  profondo forzato (`IDLE`). La verifica della consegna è stata **interrotta**: la sessione
+  dell'emulatore ha raggiunto il limite di 2 ore dell'ambiente cloud prima dell'orario pianificato.
+- **Android 17:** vedi sezione 4.8.
 
 Questo risultato conferma il principio del progetto: **l'esito di un comando non è mai considerato
 un successo senza verificare lo stato reale.**

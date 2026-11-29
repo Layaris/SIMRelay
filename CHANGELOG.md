@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.2.0-poc — 2026-11-29
+### Test
+- 215 test automatici: JVM + Robolectric sui framework AOSP API 30–37 (Android 11 → 17).
+- Compatibilità delle API nascoste verificata su ogni livello API (catalogo unico delle chiamate).
+- Dispositivo simulato (`FakePrivilegedService`) e ciclo verificato in tempo virtuale.
+- SMS con PDU SMS-DELIVER reali (concatenati, UCS-2, mittenti alfanumerici, duplicati).
+- E2E su emulatore Android 16 (TCG): chiamate privilegiate reali, SMS reali, modalità aereo.
+- Script `scripts/e2e/run-e2e.sh` (via Shizuku) e `scripts/e2e/cli-e2e.sh` (senza Shizuku), bash + PowerShell.
+- CI GitHub Actions: unit test, build release/e2e, E2E su emulatori API 34/35/36/37.0.
+
+### Corretto (19 bug, dettagli in docs/04-report-test.md)
+- Crash all'avvio per race con il binder di Shizuku.
+- Crash su Android 11 (`canScheduleExactAlarms`).
+- Stato SIM e stato di rete non leggibili su Android 11–14.
+- Watchdog inefficace con SIM rimasta accesa.
+- Timeout e concorrenza nel collegamento al servizio privilegiato.
+- Annullamento del ciclo intercettato per errore.
+- Versione del servizio non aggiornata dopo un update dell'app.
+- Timestamp mascherati nel registro, report post-riavvio fuorviante e altri.
+
+### Aggiunto
+- Rilevamento di `canDisablePhysicalSubscription` e metodo di controllo **Automatico** (predefinito).
+- Build di collaudo `e2e` (R8) e build release minificata.
+- `PrivilegedCli`: servizio privilegiato eseguibile da shell ADB per la diagnostica.
+
+### Rimosso
+- Dipendenza HiddenApiBypass (non necessaria nei processi `app_process`).
+
 ## 0.1.0-poc — 2026-11-29
 ### Aggiunto
 - Ricerca tecnica (`docs/01`), confronto architetture preliminare (`docs/02`), piano di test PoC (`docs/03`).

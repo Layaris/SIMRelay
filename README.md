@@ -15,7 +15,7 @@ SMS a basso consumo:
 |---|---|
 | 1. Ricerca tecnica | ✅ [docs/01-ricerca-tecnica.md](docs/01-ricerca-tecnica.md) |
 | 2. Analisi S24 Plus via ADB | ⏳ script pronto (`scripts/adb/diagnose.sh`), dispositivo non ancora collegato |
-| 3. Proof of concept | ✅ compilata · ✅ 199 test automatici (API 30–37) · ✅ E2E su emulatore Android 16 · ⏳ test sul dispositivo reale: [docs/03-poc-piano-test.md](docs/03-poc-piano-test.md) · report: [docs/04-report-test.md](docs/04-report-test.md) |
+| 3. Proof of concept | ✅ compilata · ✅ 215 test automatici (API 30–37) · ✅ E2E su emulatore Android 16 e 17 · ⏳ test sul dispositivo reale: [docs/03-poc-piano-test.md](docs/03-poc-piano-test.md) · report: [docs/04-report-test.md](docs/04-report-test.md) |
 | 4–6. Verifica controllo SIM, confronto motori, scelta architettura | 📝 preliminare: [docs/02-architettura.md](docs/02-architettura.md) |
 | 7+. Inoltro, coda offline, interfaccia completa… | da iniziare dopo i test PoC |
 
@@ -44,7 +44,7 @@ UICC, registrazione su rete cellulare. L'esito "ok" di un comando non basta.
 privileged/   componente Shizuku (AIDL + UserService), modelli, sanitizzazione — riusabile dall'app finale
 poc/          app proof of concept (Compose): dispositivo, SIM, test ciclo, diagnostica
 scripts/adb/  diagnose / setup / doze-test / logcat (bash + PowerShell)
-scripts/e2e/  test end-to-end automatici (emulatore o telefono collegato)
+scripts/e2e/  test end-to-end: run-e2e (via Shizuku) e cli-e2e (servizio privilegiato via ADB, senza Shizuku)
 .github/      CI: test JVM/Robolectric + E2E su emulatori API 34/35/36/37
 docs/         ricerca, architettura, piano di test
 ```
@@ -55,7 +55,9 @@ Requisiti: JDK 17+ (testato con JDK 21) e Android SDK con platform 36.
 
 ```bash
 ./gradlew :poc:assembleDebug        # APK: poc/build/outputs/apk/debug/poc-debug.apk
-./gradlew testDebugUnitTest          # 199 test: JVM + Robolectric su API 30-37
+./gradlew testDebugUnitTest          # 215 test: JVM + Robolectric su API 30-37
+./gradlew :poc:assembleE2e           # build di collaudo minificata (comandi di test inclusi)
+./gradlew :poc:assembleRelease       # build release minificata (firma di debug, solo per test)
 scripts/e2e/run-e2e.sh --shizuku-apk shizuku.apk --with-cycle   # E2E su emulatore/telefono
 ```
 
