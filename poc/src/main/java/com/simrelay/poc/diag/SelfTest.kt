@@ -7,6 +7,8 @@ import com.simrelay.poc.core.EventLog
 import com.simrelay.poc.sim.ControlMethod
 import com.simrelay.poc.sim.SimController
 import com.simrelay.poc.sim.Target
+import com.simrelay.poc.sim.Verdict
+import com.simrelay.privileged.OpResult
 import com.simrelay.privileged.EngineStatus
 import com.simrelay.privileged.PrivilegedClient
 import com.simrelay.privileged.Sanitizer
@@ -29,6 +31,7 @@ import java.util.Locale
 class SelfTest(
     private val context: Context,
     private val sim: SimController = SimController(context),
+    private val engineStatus: () -> EngineStatus = { PrivilegedClient.get(context).refreshStatus() },
 ) {
     data class Options(val toggles: Boolean, val airplane: Boolean, val offTimeoutSec: Int = 90, val onTimeoutSec: Int = 180)
 
@@ -54,7 +57,7 @@ class SelfTest(
         line()
 
         val client = PrivilegedClient.get(context)
-        val status = client.refreshStatus()
+        val status = engineStatus()
         line("## Motore privilegiato (Shizuku)")
         line("- Versione Shizuku: ${client.shizukuVersionName() ?: "non installato"}")
         line("- Stato: $status, uid server: ${client.serverUid() ?: "n/d"}")
@@ -147,22 +150,33 @@ class SelfTest(
         val slot = sub.slotIndex.takeIf { it >= 0 }
         val start = AppClock.now()
         val firstTarget = if (wasActive) Target.DISABLED else Target.REGISTERED
-        val firstOp = sim.setEnabled(sub, !wasActive, method)
-        val first = if (!firstOp.ok) null
-        else sim.waitFor(firstTarget, key, method, (if (wasActive) opt.offTimeoutSec else opt.onTimeoutSec) * 1000L, slot)
-        val firstSec = (AppClock.now() - start) / 1000
-        // Ripristino SEMPRE, anche se il primo passo non è verificato (es. flag UICC cambiato ma
-        // modem invariato) o il collaudo viene interrotto.
-        val restore = withContext(NonCancellable) {
-            val cur = sim.findByKey(key) ?: sub
-            val op = sim.setEnabled(cur, wasActive, method)
-            if (!op.ok) null
-            else sim.waitFor(if (wasActive) Target.REGISTERED else Target.DISABLED, key, method,
-                (if (wasActive) opt.onTimeoutSec else opt.offTimeoutSec) * 1000L, slot)
+        var firstOp: OpResult? = null
+        var first: Verdict? = null
+        var firstSec = 0L
+        val restore: Verdict?
+        try {
+            firstOp = sim.setEnabled(sub, !wasActive, method)
+            first = if (!firstOp.ok) null
+            else sim.waitFor(firstTarget, key, method, (if (wasActive) opt.offTimeoutSec else opt.onTimeoutSec) * 1000L, slot)
+            firstSec = (AppClock.now() - start) / 1000
+        } finally {
+            // Ripristino SEMPRE, anche se il primo passo non è verificato (es. flag UICC cambiato ma
+            // modem invariato), fallisce con un'eccezione o il collaudo viene interrotto (uscita
+            // dall'app durante l'attesa): prima la cancellazione saltava il ripristino.
+            restore = withContext(NonCancellable) {
+                runCatching {
+                    val cur = sim.findByKey(key) ?: sub
+                    val op = sim.setEnabled(cur, wasActive, method)
+                    if (!op.ok) null
+                    else sim.waitFor(if (wasActive) Target.REGISTERED else Target.DISABLED, key, method,
+                        (if (wasActive) opt.onTimeoutSec else opt.offTimeoutSec) * 1000L, slot)
+                }.getOrNull()
+            }
         }
+        val op1 = checkNotNull(firstOp)
         val action = if (wasActive) "spegnimento" else "accensione"
         val result = when {
-            !firstOp.ok -> "ERRORE comando: ${firstOp.error}"
+            !op1.ok -> "ERRORE comando: ${op1.error}"
             first?.verified == true -> "FUNZIONA in ${firstSec}s"
             else -> "NON eseguito dal modem (comando ok, stato invariato)"
         }

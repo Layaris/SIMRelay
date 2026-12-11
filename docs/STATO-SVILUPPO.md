@@ -1,6 +1,6 @@
 # Stato dello sviluppo (per riprendere da una nuova sessione o da un'altra IA)
 
-Ultimo aggiornamento: 2026-11-29 — versione **0.2.0-poc**.
+Ultimo aggiornamento: 2026-12-11 — versione **0.2.1-poc** (audit del codice: 2 bug gravi corretti, vedi `docs/04-report-test.md` #34–35).
 Leggi prima `AGENTS.md` (regole), poi questo file. Specifica del cliente: `docs/00-specifica.md`.
 
 ## Dove siamo
@@ -13,7 +13,7 @@ Leggi prima `AGENTS.md` (regole), poi questo file. Specifica del cliente: `docs/
 | Comunicazione motore definitiva, SMS completo, coda offline, Telegram, UI completa, backup… | ❌ da fare (fasi 7+) |
 
 ## Cosa è verificato e dove
-- **JVM + Robolectric (API 30–37):** 235 test verdi (`./gradlew testDebugUnitTest`).
+- **JVM + Robolectric (API 30–37):** 247 test verdi (`./gradlew testDebugUnitTest`).
 - **Emulatori CI (API 34/35/36/37, KVM):** installazione, Shizuku, servizio uid 2000, rilevamento SIM,
   riattivazione con registrazione, modalità aereo, SMS ricevuto senza contenuto nei log, allarme esatto
   in Doze. Lo **spegnimento** della SIM non viene eseguito dal modem dell'emulatore (limite noto, non bug).
@@ -34,6 +34,12 @@ Leggi prima `AGENTS.md` (regole), poi questo file. Specifica del cliente: `docs/
   si controlla `canDisablePhysicalSubscription` e si verifica lo stato.
 - Shizuku uccide l'avvio del UserService dopo 30 s (problema solo su emulatori lenti).
 - Android 15+: "impostazioni con restrizioni" per app installate da file (permesso SMS).
+
+## Rischi residui noti (dall'audit 2026-12)
+- Collaudo automatico: se il processo viene ucciso (non solo l'uscita dall'app) mentre una SIM è
+  accesa dal collaudo, non c'è recupero persistente come per il ciclo. La guida chiede di tenere
+  l'app aperta; da valutare un tracciamento persistente anche per il collaudo.
+- Test modalità aereo della scheda Test: termina sempre con aereo ON (è il modo di riposo del fallback).
 
 ## Prossimi passi (in ordine)
 1. Ricevere dall'utente i report del collaudo (`Diagnostica → Collaudo automatico → Condividi report`),

@@ -81,6 +81,35 @@ class CycleRunnerTest {
     }
 
     @Test
+    fun simOffOnTwoLayersIsFullyReEnabled() = runTest {
+        // SIM fisica spenta su due livelli: UICC disabilitate (primo tentativo o SIM Manager) e
+        // alimentazione spenta dal metodo alternativo, memorizzato come metodo di spegnimento.
+        val s1 = physical(1, slot = 0).apply { uiccEnabled = false; poweredDown = true }
+        val e = env(s1)
+        Prefs(app).rememberSlot(s1.key, 0)
+        Prefs(app).rememberOffMethod(s1.key, ControlMethod.SIM_POWER.name)
+
+        val st = e.runner.run(CycleConfig(listOf(s1.key), ControlMethod.AUTO, holdMinutes = 1), "test")
+
+        val r = st.results.single()
+        assertTrue("riattivata su tutti i livelli: $r", r.activated && r.registered && r.disabledVerified)
+        assertEquals(listOf("power:0:1", "uicc:1:true"), e.fake.calls.take(2))
+    }
+
+    @Test
+    fun esimWithProfileAndUiccOffIsFullyReEnabled() = runTest {
+        val s3 = esim(3).apply { uiccEnabled = false } // profilo disabilitato E applicazioni UICC spente
+        val e = env(s3)
+        Prefs(app).rememberOffMethod(s3.key, ControlMethod.UICC_APPS.name)
+
+        val st = e.runner.run(CycleConfig(listOf(s3.key), ControlMethod.AUTO, holdMinutes = 1), "test")
+
+        val r = st.results.single()
+        assertTrue("profilo e UICC riattivati: $r", r.activated && r.registered && r.disabledVerified)
+        assertTrue(e.fake.calls.toString(), e.fake.calls.take(2) == listOf("switch:2:3:0", "uicc:3:true"))
+    }
+
+    @Test
     fun sequentialCycleActivatesRegistersAndDisablesEachSim() = runTest {
         val s1 = physical(1, slot = 0, delayMs = 20_000)
         val s3 = esim(3).apply { profileEnabled = true; uiccEnabled = false } // eSIM con profilo attivo, UICC spente
@@ -218,7 +247,9 @@ class CycleRunnerTest {
         e.fake.calls.clear()
         val second = e.runner.run(CycleConfig(listOf(s1.key), holdMinutes = 1), "test")
         assertTrue(second.results[0].toString(), second.results[0].registered && second.results[0].disabledVerified)
-        assertEquals("riaccesa con lo stesso metodo con cui era stata spenta", listOf("power:0:1", "power:0:0"), e.fake.calls)
+        // Stesso metodo dello spegnimento + ripristino del flag UICC lasciato disabilitato dal 1° tentativo
+        assertEquals("riaccesa con lo stesso metodo con cui era stata spenta",
+            listOf("power:0:1", "uicc:1:true", "power:0:0"), e.fake.calls)
     }
 
     @Test

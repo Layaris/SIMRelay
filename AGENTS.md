@@ -29,7 +29,7 @@ Specifica completa del cliente: `docs/00-specifica.md`. Lingua di lavoro e docum
 
 ## Comandi
 ```bash
-./gradlew testDebugUnitTest        # 235 test JVM + Robolectric (API 30-37)
+./gradlew testDebugUnitTest        # 247 test JVM + Robolectric (API 30-37)
 ./gradlew :poc:assembleDebug       # APK per il collaudo sul telefono
 ./gradlew :poc:assembleE2e         # build di collaudo per gli script E2E
 scripts/e2e/run-e2e.sh --apk poc/build/outputs/apk/e2e/poc-e2e.apk --shizuku-apk shizuku.apk --with-cycle --with-doze

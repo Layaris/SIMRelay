@@ -96,10 +96,35 @@ class SimController(
         if (sub.isEmbedded) listOf(ControlMethod.AUTO, ControlMethod.UICC_APPS, ControlMethod.ESIM_SWITCH, ControlMethod.SIM_POWER)
         else listOf(ControlMethod.AUTO, ControlMethod.UICC_APPS, ControlMethod.SIM_POWER)
 
-    suspend fun setEnabled(sub: SubscriptionSnapshot, enabled: Boolean, requested: ControlMethod): OpResult =
+    /**
+     * Livelli da riattivare, nell'ordine: alimentazione → profilo eSIM → applicazioni UICC.
+     * Una SIM può essere spenta su più livelli (es. UICC disabilitate da un primo tentativo e poi
+     * alimentazione spenta dal metodo alternativo, oppure dal SIM Manager): riattivare solo il
+     * metodo memorizzato la lascerebbe spenta per sempre.
+     */
+    fun enableLayers(sub: SubscriptionSnapshot, method: ControlMethod): List<ControlMethod> = buildList {
+        if (method == ControlMethod.SIM_POWER || (!sub.isEmbedded && sub.slotIndex < 0)) add(ControlMethod.SIM_POWER)
+        if (method == ControlMethod.ESIM_SWITCH || (sub.isEmbedded && sub.slotIndex < 0)) add(ControlMethod.ESIM_SWITCH)
+        if (method == ControlMethod.UICC_APPS || sub.uiccAppsEnabled == false) add(ControlMethod.UICC_APPS)
+    }
+
+    suspend fun setEnabled(sub: SubscriptionSnapshot, enabled: Boolean, requested: ControlMethod): OpResult {
+        val method = resolve(sub, requested)
+        if (!enabled) return apply(sub, false, method, requested)
+        var primary: OpResult? = null
+        for (m in enableLayers(sub, method)) {
+            val r = apply(sub, true, m, if (m == method) requested else m)
+            if (m == method) {
+                primary = r
+                if (!r.ok) return r // il metodo richiesto è fallito: nessun altro livello
+            } else if (!r.ok) EventLog.log("action", "Riattivazione livello aggiuntivo ${m.label} non riuscita: ${r.error}")
+        }
+        return primary ?: OpResult(false, null, "metodo ${method.label} non applicabile", "")
+    }
+
+    private suspend fun apply(sub: SubscriptionSnapshot, enabled: Boolean, method: ControlMethod, requested: ControlMethod): OpResult =
         withContext(io) {
             val s = svc()
-            val method = resolve(sub, requested)
             EventLog.log("action", "${if (enabled) "Attivazione" else "Disattivazione"} ${sub.label} via ${method.label}" +
                 if (requested == ControlMethod.AUTO) " (automatico)" else "",
                 JSONObject().put("key", sub.key).put("subId", sub.subId).put("method", method.name))

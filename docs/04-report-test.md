@@ -133,6 +133,8 @@ coperta da un nuovo test.
 | 31 | Chiave SIM = hash dell'ICCID non salato (invertibile per forza bruta); impronta SMS che esponeva codici brevi | bassa | HMAC con segreto casuale per installazione |
 | 32 | Lettura del registro eventi sul thread dell'interfaccia | bassa | Lettura in background |
 | 33 | CLI di collaudo: `NullPointerException` se `canDisablePhysicalSubscription` è assente | bassa (solo strumenti di test) | Valore nullo gestito; errori della CLI mostrati dallo script |
+| 34 | (audit 2026-12) SIM spenta su più livelli (UICC disabilitate dal 1° tentativo + alimentazione dal metodo alternativo, o profilo eSIM + UICC) riaccesa solo con il metodo memorizzato: **restava spenta per sempre** | alta | Riattivazione di tutti i livelli spenti: alimentazione → profilo eSIM → UICC (`SimController.enableLayers`) |
+| 35 | (audit 2026-12) Collaudo automatico interrotto durante una verifica (uscita dall'app): il ripristino veniva saltato e una SIM accesa dal collaudo poteva **restare accesa** | alta | Ripristino in `finally` non annullabile |
 
 Inoltre il metodo **Automatico** ora prova il metodo alternativo al secondo tentativo di
 spegnimento e ricorda per ogni SIM il metodo che l'ha spenta, per riaccenderla con lo stesso.

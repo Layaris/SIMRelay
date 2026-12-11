@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1-poc — 2026-12-11
+### Corretto (audit del codice)
+- Una SIM spenta su più livelli (es. applicazioni UICC + alimentazione, oppure profilo eSIM + UICC)
+  veniva riaccesa solo con il metodo memorizzato e restava spenta per sempre: ora la riattivazione
+  ripristina tutti i livelli (alimentazione → profilo eSIM → UICC).
+- Collaudo automatico: se interrotto durante una verifica (uscita dall'app) il ripristino dello
+  stato iniziale veniva saltato e una SIM poteva restare accesa; ora il ripristino è sempre eseguito.
+- 247 test automatici (4 nuovi test di regressione, falliti sul codice precedente).
+
 ## 0.2.0-poc — 2026-11-29
 ### Collaudo sul telefono
 - Collaudo automatico senza computer (Diagnostica → Collaudo automatico → Condividi report).

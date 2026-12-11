@@ -21,7 +21,7 @@ SMS a basso consumo:
 |---|---|
 | 1. Ricerca tecnica | ✅ [docs/01-ricerca-tecnica.md](docs/01-ricerca-tecnica.md) |
 | 2. Analisi S24 Plus via ADB | ⏳ script pronto (`scripts/adb/diagnose.sh`), dispositivo non ancora collegato |
-| 3. Proof of concept | ✅ compilata · ✅ 234 test automatici (API 30–37) · ✅ E2E su emulatore Android 16 (Android 17 parziale) · ⏳ test sul dispositivo reale: [docs/03-poc-piano-test.md](docs/03-poc-piano-test.md) · report: [docs/04-report-test.md](docs/04-report-test.md) |
+| 3. Proof of concept | ✅ compilata · ✅ 247 test automatici (API 30–37) · ✅ E2E su emulatore Android 16 (Android 17 parziale) · ⏳ test sul dispositivo reale: [docs/03-poc-piano-test.md](docs/03-poc-piano-test.md) · report: [docs/04-report-test.md](docs/04-report-test.md) |
 | 4–6. Verifica controllo SIM, confronto motori, scelta architettura | 📝 preliminare: [docs/02-architettura.md](docs/02-architettura.md) |
 | 7+. Inoltro, coda offline, interfaccia completa… | da iniziare dopo i test PoC |
 
@@ -61,7 +61,7 @@ Requisiti: JDK 17+ (testato con JDK 21) e Android SDK con platform 36.
 
 ```bash
 ./gradlew :poc:assembleDebug        # APK: poc/build/outputs/apk/debug/poc-debug.apk
-./gradlew testDebugUnitTest          # 234 test: JVM + Robolectric su API 30-37
+./gradlew testDebugUnitTest          # 247 test: JVM + Robolectric su API 30-37
 ./gradlew :poc:assembleE2e           # build di collaudo minificata (comandi di test inclusi)
 ./gradlew :poc:assembleRelease       # build release minificata (firma di debug, solo per test)
 scripts/e2e/run-e2e.sh --shizuku-apk shizuku.apk --with-cycle   # E2E su emulatore/telefono
