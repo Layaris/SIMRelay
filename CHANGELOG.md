@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1-poc — 2026-12-11
+## 0.2.2-poc — 2026-12-11
 ### Corretto (audit del codice)
 - Una SIM spenta su più livelli (es. applicazioni UICC + alimentazione, oppure profilo eSIM + UICC)
   veniva riaccesa solo con il metodo memorizzato e restava spenta per sempre: ora la riattivazione

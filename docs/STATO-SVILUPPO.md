@@ -1,6 +1,6 @@
 # Stato dello sviluppo (per riprendere da una nuova sessione o da un'altra IA)
 
-Ultimo aggiornamento: 2026-12-11 — versione **0.2.1-poc** (audit del codice: 2 bug gravi corretti, vedi `docs/04-report-test.md` #34–35).
+Ultimo aggiornamento: 2026-12-11 — versione **0.2.2-poc** (audit del codice: 2 bug gravi corretti, vedi `docs/04-report-test.md` #34–35).
 Leggi prima `AGENTS.md` (regole), poi questo file. Specifica del cliente: `docs/00-specifica.md`.
 
 ## Dove siamo
