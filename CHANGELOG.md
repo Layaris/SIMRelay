@@ -10,7 +10,12 @@
 - Collaudo interrotto anche con processo ucciso: lo stato da ripristinare è salvato su disco e
   ripristinato dal recupero automatico (watchdog, riavvio, ritorno di Shizuku).
 - Test modalità aereo: ripristina lo stato iniziale invece di lasciare l'aereo attivo.
-- 253 test automatici (nuovi test di regressione).
+### Corretto (secondo audit)
+- Privacy: numeri di telefono scritti con spazi o trattini ora mascherati nei report.
+- SIM elencata due volte da Android: viene usata la voce attiva, non quella obsoleta.
+- Ciclo e collaudo/comandi manuali non agiscono più sulle SIM contemporaneamente.
+- Esiti eSIM tardivi non più attribuibili a richieste nuove; preferenze protette da accessi concorrenti.
+- 258 test automatici (nuovi test di regressione).
 
 ## 0.2.0-poc — 2026-11-29
 ### Collaudo sul telefono

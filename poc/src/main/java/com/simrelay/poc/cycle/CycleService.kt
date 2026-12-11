@@ -69,6 +69,13 @@ class CycleService : Service() {
                     ACTION_RUN_NOW, ACTION_RUN_SCHEDULED -> {
                         recoverIfNeeded("prima di un nuovo ciclo")
                         when {
+                            // Collaudo in corso nell'app: due attori sulle stesse SIM falserebbero le
+                            // verifiche di entrambi. Il ciclo viene rinviato, non perso.
+                            SelfTest.running -> {
+                                EventLog.log("cycle", "Ciclo rinviato di 10 minuti: collaudo automatico in corso")
+                                AlarmScheduler.scheduleCycle(this@CycleService,
+                                    System.currentTimeMillis() + 10 * 60_000L, config?.useAlarmClock ?: false)
+                            }
                             CycleState.fromJson(prefs.cycleStateJson)?.needsRecovery == true ->
                                 EventLog.log("cycle", "Ciclo non avviato: recupero delle SIM rimaste accese in sospeso")
                             config == null || config.simKeys.isEmpty() ->
@@ -133,7 +140,7 @@ class CycleService : Service() {
         }
         var allOff = true
         for (key in cfg.simKeys) {
-            val sub = subs.subscriptions.firstOrNull { it.key == key } ?: continue
+            val sub = sim.pick(subs.subscriptions, key) ?: continue
             if (!sub.inActive) continue
             updateNotification("Rispegnimento ${sub.label}")
             val method = sim.resolve(sub, cfg.method)

@@ -136,6 +136,11 @@ coperta da un nuovo test.
 | 34 | (audit 2026-12) SIM spenta su più livelli (UICC disabilitate dal 1° tentativo + alimentazione dal metodo alternativo, o profilo eSIM + UICC) riaccesa solo con il metodo memorizzato: **restava spenta per sempre** | alta | Riattivazione di tutti i livelli spenti: alimentazione → profilo eSIM → UICC (`SimController.enableLayers`) |
 | 36 | (audit 2026-12) Collaudo con processo ucciso (non solo uscita dall'app): nessuna traccia persistente, SIM accesa dal collaudo senza recupero | media | Stato da ripristinare scritto su disco prima di ogni cambio + watchdog; ripristino da watchdog, riavvio, ritorno di Shizuku (`SelfTest.recoverPending`) |
 | 37 | (audit 2026-12) Test aereo della scheda Test terminava sempre con aereo ON | bassa | Stato iniziale ripristinato anche se interrotto |
+| 38 | (2° audit) Numeri di telefono con separatori (333 123 4567, 333-1234567) quasi in chiaro nei report (7 cifre su 10 visibili) | media (privacy) | Mascheramento dei numeri con separatori; date, orari e versioni intatti |
+| 39 | (2° audit) Stessa SIM elencata due volte da Android (voce obsoleta + attuale): poteva essere scelta la voce obsoleta | media | Scelta della voce attiva, poi disponibile (`SimController.pick`) |
+| 40 | (2° audit) Ciclo pianificato e collaudo/comandi manuali potevano agire sulle stesse SIM insieme, falsando le verifiche | media | Ciclo rinviato di 10 min durante il collaudo; comandi SIM dell'interfaccia bloccati durante ciclo/recupero |
+| 41 | (2° audit) Esito eSIM tardivo dopo il riavvio dell'app attribuibile a una nuova richiesta (stesso requestCode); richieste scadute mai rimosse | bassa | Id richiesta a base casuale, rimozione alla scadenza |
+| 42 | (2° audit) Modifiche concorrenti alle preferenze (slot, metodi, impronte SMS) potevano perdere voci | bassa | Lock comune alle istanze |
 | 35 | (audit 2026-12) Collaudo automatico interrotto durante una verifica (uscita dall'app): il ripristino veniva saltato e una SIM accesa dal collaudo poteva **restare accesa** | alta | Ripristino in `finally` non annullabile |
 
 Inoltre il metodo **Automatico** ora prova il metodo alternativo al secondo tentativo di

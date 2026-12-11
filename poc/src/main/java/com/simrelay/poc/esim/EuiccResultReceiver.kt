@@ -31,7 +31,9 @@ class EuiccResultReceiver : BroadcastReceiver() {
         private const val ACTION = "com.simrelay.poc.EUICC_RESULT"
         private const val EXTRA_REQ = "req"
         private const val EXTRA_DETAILED_CODE = "android.telephony.euicc.extra.EMBEDDED_SUBSCRIPTION_DETAILED_CODE"
-        private val counter = AtomicInteger(100)
+        // Base casuale: dopo il riavvio del processo un esito tardivo di una richiesta precedente
+        // (stesso requestCode) non deve essere attribuito a una nuova richiesta.
+        private val counter = AtomicInteger(java.security.SecureRandom().nextInt(1 shl 30))
         private val waiters = ConcurrentHashMap<Int, CompletableDeferred<EuiccResult>>()
 
         /** Consegna l'esito alla richiesta in attesa (anche usato dai test con un eUICC simulato). */
@@ -42,18 +44,23 @@ class EuiccResultReceiver : BroadcastReceiver() {
             waiters.remove(req)?.complete(result)
         }
 
+        /** Richiesta abbandonata (timeout): niente esiti tardivi attribuiti né memoria trattenuta. */
+        fun cancel(req: Int) {
+            waiters.remove(req)?.cancel()
+        }
+
         fun requestIdOf(intent: Intent): Int = intent.getIntExtra(EXTRA_REQ, -1)
 
         /** PendingIntent esplicito e MUTABLE: il sistema aggiunge gli extra con il dettaglio. */
-        fun newRequest(context: Context): Pair<PendingIntent, CompletableDeferred<EuiccResult>> {
-            val req = counter.incrementAndGet()
+        fun newRequest(context: Context): Triple<Int, PendingIntent, CompletableDeferred<EuiccResult>> {
+            val req = counter.incrementAndGet() and Int.MAX_VALUE
             val deferred = CompletableDeferred<EuiccResult>()
             waiters[req] = deferred
             val intent = Intent(context, EuiccResultReceiver::class.java)
                 .setAction(ACTION).putExtra(EXTRA_REQ, req)
             val pi = PendingIntent.getBroadcast(context, req, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-            return pi to deferred
+            return Triple(req, pi, deferred)
         }
     }
 }

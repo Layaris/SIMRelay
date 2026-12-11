@@ -34,9 +34,11 @@ class Prefs(context: Context) {
     /** Ultimo slot logico noto per chiave SIM (serve per riaccendere una SIM spenta con SIM power). */
     fun rememberSlot(key: String, slot: Int) {
         if (slot < 0) return
-        val o = JSONObject(sp.getString("last_slots", "{}")!!)
-        o.put(key, slot)
-        sp.edit().putString("last_slots", o.toString()).apply()
+        synchronized(LOCK) {
+            val o = JSONObject(sp.getString("last_slots", "{}")!!)
+            o.put(key, slot)
+            sp.edit().putString("last_slots", o.toString()).apply()
+        }
     }
 
     fun lastSlot(key: String): Int? {
@@ -45,7 +47,7 @@ class Prefs(context: Context) {
     }
 
     /** Metodo con cui ciascuna SIM è stata spenta l'ultima volta (verificato). */
-    fun rememberOffMethod(key: String, method: String) {
+    fun rememberOffMethod(key: String, method: String) = synchronized(LOCK) {
         val o = JSONObject(sp.getString("off_methods", "{}")!!)
         o.put(key, method)
         sp.edit().putString("off_methods", o.toString()).apply()
@@ -91,12 +93,14 @@ class Prefs(context: Context) {
     }
 
     /** Hash SMS recenti (deduplicazione). Mantiene al massimo 500 voci. */
-    fun seenSmsHash(hash: String): Boolean {
+    fun seenSmsHash(hash: String): Boolean = synchronized(LOCK) {
         val list = sp.getString("sms_hashes", "")!!.split(',').filter { it.isNotBlank() }.toMutableList()
-        if (hash in list) return true
-        list += hash
-        sp.edit().putString("sms_hashes", list.takeLast(500).joinToString(",")).apply()
-        return false
+        if (hash in list) true
+        else {
+            list += hash
+            sp.edit().putString("sms_hashes", list.takeLast(500).joinToString(",")).apply()
+            false
+        }
     }
 
     private companion object {

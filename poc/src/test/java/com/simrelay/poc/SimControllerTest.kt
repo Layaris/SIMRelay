@@ -95,4 +95,13 @@ class SimControllerTest {
         assertFalse(c.setEnabled(c.findByKey(s.key)!!, true, ControlMethod.ESIM_SWITCH).ok)
         assertTrue(fake.calls.isEmpty())
     }
+
+    /** Stessa SIM elencata due volte (voce obsoleta + voce attuale): va scelta quella attiva. */
+    @Test fun duplicateEntriesPreferTheActiveOne() = runTest {
+        val stale = FakeSim(9, "8939000000000000100", "SIM vecchia", homeSlot = 0).apply { poweredDown = true }
+        val current = FakeSim(1, "8939000000000000100", "SIM", homeSlot = 0, uiccEnabled = true)
+        assertEquals(stale.key, current.key)
+        val c = controller(FakePrivilegedService(mutableListOf(stale, current)))
+        assertEquals(1, c.findByKey(current.key)!!.subId)
+    }
 }

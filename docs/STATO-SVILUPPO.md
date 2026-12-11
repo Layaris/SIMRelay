@@ -13,7 +13,7 @@ Leggi prima `AGENTS.md` (regole), poi questo file. Specifica del cliente: `docs/
 | Comunicazione motore definitiva, SMS completo, coda offline, Telegram, UI completa, backup… | ❌ da fare (fasi 7+) |
 
 ## Cosa è verificato e dove
-- **JVM + Robolectric (API 30–37):** 253 test verdi (`./gradlew testDebugUnitTest`).
+- **JVM + Robolectric (API 30–37):** 258 test verdi (`./gradlew testDebugUnitTest`).
 - **Emulatori CI (API 34/35/36/37, KVM):** installazione, Shizuku, servizio uid 2000, rilevamento SIM,
   riattivazione con registrazione, modalità aereo, SMS ricevuto senza contenuto nei log, allarme esatto
   in Doze. Lo **spegnimento** della SIM non viene eseguito dal modem dell'emulatore (limite noto, non bug).
@@ -38,6 +38,8 @@ Leggi prima `AGENTS.md` (regole), poi questo file. Specifica del cliente: `docs/
 ## Rischi residui noti
 - Nessuno aperto dall'audit 2026-12: collaudo interrotto e test aereo ora ripristinano lo stato
   (vedi `docs/04-report-test.md` #34–37).
+- Secondo audit (2026-12): 5 correzioni (#38–42: privacy numeri, voci SIM doppie, esclusione
+  reciproca ciclo/collaudo, esiti eSIM, preferenze concorrenti). Nessun rischio aperto noto.
 
 ## Prossimi passi (in ordine)
 1. Ricevere dall'utente i report del collaudo (`Diagnostica → Collaudo automatico → Condividi report`),

@@ -18,6 +18,19 @@ class SanitizerTest {
         assertTrue(out.contains("89"))
     }
 
+    @Test fun masksNumbersWrittenWithSeparators() {
+        for (n in listOf("333 123 4567", "333-1234567", "333.123.4567", "02 1234 5678")) {
+            val out = Sanitizer.sanitize("numero=$n fine")
+            val visible = out.count { it.isDigit() }
+            assertTrue("$n -> $out", visible <= 2)
+        }
+    }
+
+    @Test fun datesTimesAndVersionsAreNotMasked() {
+        val text = "2026-12-11 10:13:22 build UP1A.231005.007 Android 16 SDK 36"
+        assertEquals(text, Sanitizer.sanitize(text))
+    }
+
     @Test fun hexKeysAreNotMasked() {
         val out = Sanitizer.sanitize("subs=d45aeeed6312345667:SIM imsi=222015551234567")
         assertTrue(out, out.contains("d45aeeed6312345667"))

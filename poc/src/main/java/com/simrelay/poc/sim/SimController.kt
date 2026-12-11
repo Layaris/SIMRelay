@@ -80,8 +80,15 @@ class SimController(
         if (slot < 0) null else runCatching { SimJson.parseServiceState(svc().getServiceState(slot)) }.getOrNull()
     }
 
-    suspend fun findByKey(key: String): SubscriptionSnapshot? =
-        subscriptions().subscriptions.firstOrNull { it.key == key }
+    suspend fun findByKey(key: String): SubscriptionSnapshot? = pick(subscriptions().subscriptions, key)
+
+    /**
+     * La stessa SIM (stessa chiave/ICCID) può comparire più volte nell'elenco completo di Android
+     * (voci obsolete dopo reinserimento o riscaricamento del profilo). Si sceglie la voce attiva,
+     * poi quella disponibile: prima si prendeva la prima trovata, anche se obsoleta.
+     */
+    fun pick(list: List<SubscriptionSnapshot>, key: String): SubscriptionSnapshot? =
+        list.filter { it.key == key }.maxWithOrNull(compareBy({ it.inActive }, { it.inAvailable }, { it.slotIndex >= 0 }))
 
     /** Subscription id visibili a un'app ordinaria con READ_PHONE_STATE (senza privilegi). */
     @SuppressLint("MissingPermission")
@@ -146,10 +153,11 @@ class SimController(
                     if (!sub.isEmbedded) return@withContext OpResult(false, null, "Metodo valido solo per eSIM", "")
                     val cardId = sub.cardId ?: return@withContext OpResult(false, null, "cardId eSIM sconosciuto", "")
                     val port = choosePort(sub, enabled)
-                    val (pi, deferred) = EuiccResultReceiver.newRequest(context)
+                    val (req, pi, deferred) = EuiccResultReceiver.newRequest(context)
                     val op = SimJson.parseOp(s.switchEsimProfile(cardId, if (enabled) sub.subId else -1, port, pi))
-                    if (!op.ok) op else {
+                    if (!op.ok) { EuiccResultReceiver.cancel(req); op } else {
                         val r = withTimeoutOrNull(90_000) { deferred.await() }
+                        if (r == null) EuiccResultReceiver.cancel(req)
                         when {
                             r == null -> OpResult(false, op.method, "Nessun esito dall'eUICC entro 90 s", op.raw)
                             !r.ok -> OpResult(false, op.method, "eUICC: ${r.label()}", op.raw)
@@ -193,7 +201,7 @@ class SimController(
         val subs = SimJson.parseSubscriptions(svc().subscriptions) // eccezione = lettura fallita
         subs.subscriptions.forEach { prefs.rememberSlot(it.key, it.slotIndex) }
         canDisablePhysical = subs.canDisablePhysicalSubscription
-        val sub = subs.subscriptions.firstOrNull { it.key == key }
+        val sub = pick(subs.subscriptions, key)
         val slot = sub?.slotIndex?.takeIf { it >= 0 } ?: slotHint?.takeIf { it >= 0 } ?: prefs.lastSlot(key)
         if (slot == null) return@withContext Observation(sub, null)
         val json = JSONObject(svc().getServiceState(slot))

@@ -136,7 +136,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Attiva/disattiva e VERIFICA lo stato reale. */
     fun setSim(row: SimRow, enable: Boolean, method: ControlMethod) = launchBusy(
-        "${if (enable) "Attivazione" else "Disattivazione"} ${row.sub.label}"
+        "${if (enable) "Attivazione" else "Disattivazione"} ${row.sub.label}", touchesSims = true
     ) {
         val op = sim.setEnabled(row.sub, enable, method)
         if (!op.ok) {
@@ -161,7 +161,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshSimsInline()
     }
 
-    fun setAirplane(enable: Boolean) = launchBusy("Modalità aereo") {
+    fun setAirplane(enable: Boolean) = launchBusy("Modalità aereo", touchesSims = true) {
         val op = sim.setAirplaneMode(enable)
         delay(2_000)
         val now = sim.airplaneMode()
@@ -174,7 +174,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Test fallback modalità aereo: OFF → attesa registrazione SIM attive → permanenza → ON.
      * Registra lo stato Wi-Fi prima e dopo.
      */
-    fun airplaneCycleTest(holdSeconds: Int = 60) = launchBusy("Test ciclo modalità aereo") {
+    fun airplaneCycleTest(holdSeconds: Int = 60) = launchBusy("Test ciclo modalità aereo", touchesSims = true) {
         val wifiBefore = wifiConnected()
         val airplaneBefore = sim.airplaneMode()
         EventLog.log("airplane_test", "Inizio test aereo, aereo iniziale: $airplaneBefore, Wi-Fi connesso: $wifiBefore")
@@ -244,10 +244,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun recoverNow() = CycleService.start(ctx, CycleService.ACTION_RECOVER)
 
-    fun disableAllManaged() = launchBusy("Disattivazione SIM gestite") {
+    fun disableAllManaged() = launchBusy("Disattivazione SIM gestite", touchesSims = true) {
         val cfg = _state.value.config
         val subs = sim.subscriptions().subscriptions
-        val results = cfg.simKeys.mapNotNull { key -> subs.firstOrNull { it.key == key } }.map { s ->
+        val results = cfg.simKeys.mapNotNull { key -> sim.pick(subs, key) }.map { s ->
             sim.setEnabled(s, false, cfg.method)
             s.label to sim.waitFor(Target.DISABLED, s.key, cfg.method, 60_000).verified
         }
@@ -263,7 +263,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Collaudo automatico sul telefono (nessun computer necessario). */
-    fun runSelfTest(toggles: Boolean, airplane: Boolean) = launchBusy("Collaudo automatico") {
+    fun runSelfTest(toggles: Boolean, airplane: Boolean) = launchBusy("Collaudo automatico", touchesSims = true) {
         val report = com.simrelay.poc.diag.SelfTest(ctx, sim).run(
             com.simrelay.poc.diag.SelfTest.Options(toggles, airplane)
         ) { step -> _state.update { it.copy(busy = "Collaudo: $step") } }
@@ -318,7 +318,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshEvents()
     }
 
-    private fun launchBusy(label: String, quiet: Boolean = false, block: suspend () -> Unit) {
+    private fun launchBusy(label: String, quiet: Boolean = false, touchesSims: Boolean = false, block: suspend () -> Unit) {
+        if (touchesSims && CycleService.running.value) {
+            // Il servizio (ciclo, recupero, controllo post-riavvio) sta già agendo sulle SIM
+            _state.update { it.copy(message = "Ciclo o recupero in corso: attendi la fine (vedi notifica)") }
+            return
+        }
         if (_state.value.busy != null) {
             if (!quiet) _state.update { it.copy(message = "Operazione già in corso: ${it.busy}") }
             return
