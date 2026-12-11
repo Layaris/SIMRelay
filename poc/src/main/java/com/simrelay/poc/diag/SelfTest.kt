@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Build
 import com.simrelay.poc.core.AppClock
 import com.simrelay.poc.core.EventLog
+import com.simrelay.poc.core.Prefs
+import com.simrelay.poc.cycle.AlarmScheduler
 import com.simrelay.poc.sim.ControlMethod
 import com.simrelay.poc.sim.SimController
 import com.simrelay.poc.sim.Target
@@ -40,6 +42,15 @@ class SelfTest(
     private fun line(s: String = "") { sb.appendLine(s) }
 
     suspend fun run(opt: Options, progress: (String) -> Unit): String {
+        running = true
+        try {
+            return runInternal(opt, progress)
+        } finally {
+            running = false
+        }
+    }
+
+    private suspend fun runInternal(opt: Options, progress: (String) -> Unit): String {
         val t0 = AppClock.now()
         line("# SIM Relay — collaudo automatico")
         line("Data: ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date())}")
@@ -154,6 +165,11 @@ class SelfTest(
         var first: Verdict? = null
         var firstSec = 0L
         val restore: Verdict?
+        val prefs = Prefs(context)
+        // Persistito PRIMA di toccare la SIM + watchdog: se il processo viene ucciso durante il
+        // collaudo, il recupero (watchdog, riavvio, ritorno di Shizuku) ripristina lo stato iniziale.
+        prefs.putSelfTestPending(key, wasActive, method.name)
+        AlarmScheduler.scheduleSafety(context, AppClock.now() + RECOVERY_DELAY_MS)
         try {
             firstOp = sim.setEnabled(sub, !wasActive, method)
             first = if (!firstOp.ok) null
@@ -172,6 +188,8 @@ class SelfTest(
                         (if (wasActive) opt.onTimeoutSec else opt.offTimeoutSec) * 1000L, slot)
                 }.getOrNull()
             }
+            if (restore?.verified == true) prefs.removeSelfTestPending(key)
+            else EventLog.log("selftest", "$label: ripristino non verificato, verrà ritentato dal recupero automatico")
         }
         val op1 = checkNotNull(firstOp)
         val action = if (wasActive) "spegnimento" else "accensione"
@@ -198,5 +216,47 @@ class SelfTest(
         summary.forEach { head.appendLine("• $it") }
         head.appendLine()
         return Sanitizer.sanitize(head.toString() + sb.toString())
+    }
+
+    companion object {
+        /** true mentre un collaudo è in corso in questo processo (il recupero non deve interferire). */
+        @Volatile var running = false
+            private set
+
+        const val RECOVERY_DELAY_MS = 15 * 60_000L
+
+        /**
+         * Ripristina lo stato iniziale delle SIM lasciate a metà da un collaudo interrotto (processo
+         * ucciso, ripristino non verificato). Restituisce true se non resta nulla da ripristinare.
+         */
+        suspend fun recoverPending(context: Context, sim: SimController = SimController(context)): Boolean {
+            val prefs = Prefs(context)
+            val pending = prefs.selfTestPending()
+            if (pending.isEmpty()) return true
+            if (running) return false // collaudo in corso: se ne occupa il collaudo stesso
+            for ((key, v) in pending) {
+                val (restoreActive, methodName) = v
+                val method = runCatching { ControlMethod.valueOf(methodName) }.getOrDefault(ControlMethod.AUTO)
+                val sub = sim.findByKey(key)
+                if (sub == null) {
+                    // SIM non più elencata (rimossa): non può essere accesa, niente da ripristinare.
+                    EventLog.log("recover", "Collaudo interrotto: SIM non più presente, ripristino annullato")
+                    prefs.removeSelfTestPending(key)
+                    continue
+                }
+                if (sub.inActive != restoreActive) {
+                    EventLog.log("recover", "Collaudo interrotto: ripristino ${sub.label} → ${if (restoreActive) "accesa" else "spenta"} via ${method.label}")
+                    val op = sim.setEnabled(sub, restoreActive, method)
+                    if (!op.ok) continue
+                }
+                val target = if (restoreActive) Target.ACTIVE else Target.DISABLED
+                val v2 = sim.waitFor(target, key, method, if (restoreActive) 180_000 else 90_000, sub.slotIndex.takeIf { it >= 0 })
+                if (v2.verified) {
+                    prefs.removeSelfTestPending(key)
+                    EventLog.log("recover", "Collaudo interrotto: stato iniziale di ${sub.label} ripristinato e verificato")
+                }
+            }
+            return prefs.selfTestPending().isEmpty()
+        }
     }
 }

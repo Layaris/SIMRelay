@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
 import org.json.JSONObject
 
 data class SimRow(
@@ -175,20 +176,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun airplaneCycleTest(holdSeconds: Int = 60) = launchBusy("Test ciclo modalità aereo") {
         val wifiBefore = wifiConnected()
-        EventLog.log("airplane_test", "Inizio test aereo, Wi-Fi connesso: $wifiBefore")
-        sim.setAirplaneMode(false)
-        val activeKeys = sim.subscriptions().subscriptions.filter { it.inActive }.map { it.key }
-        val regResults = activeKeys.map { key ->
-            key to sim.waitFor(Target.REGISTERED, key, ControlMethod.UICC_APPS, 120_000).verified
+        val airplaneBefore = sim.airplaneMode()
+        EventLog.log("airplane_test", "Inizio test aereo, aereo iniziale: $airplaneBefore, Wi-Fi connesso: $wifiBefore")
+        var regResults: List<Pair<String, Boolean>> = emptyList()
+        var cycleOk: Boolean? = null
+        try {
+            // Ciclo del fallback: aereo OFF → registrazione → permanenza → aereo ON (verificato)
+            sim.setAirplaneMode(false)
+            val activeKeys = sim.subscriptions().subscriptions.filter { it.inActive }.map { it.key }
+            regResults = activeKeys.map { key ->
+                key to sim.waitFor(Target.REGISTERED, key, ControlMethod.UICC_APPS, 120_000).verified
+            }
+            _state.update { it.copy(busy = "Permanenza ${holdSeconds}s con aereo OFF") }
+            delay(holdSeconds * 1000L)
+            sim.setAirplaneMode(true)
+            delay(3_000)
+            cycleOk = sim.airplaneMode() == true
+        } finally {
+            // Stato iniziale SEMPRE ripristinato (prima il test lasciava l'aereo attivo), anche se interrotto.
+            withContext(NonCancellable) {
+                runCatching { if (airplaneBefore != null) sim.setAirplaneMode(airplaneBefore) else sim.setAirplaneMode(false) }
+            }
         }
-        _state.update { it.copy(busy = "Permanenza ${holdSeconds}s con aereo OFF") }
-        delay(holdSeconds * 1000L)
-        sim.setAirplaneMode(true)
         delay(3_000)
-        val airplaneOn = sim.airplaneMode()
+        val airplaneNow = sim.airplaneMode()
         val wifiAfter = wifiConnected()
         val msg = "Test aereo: registrate ${regResults.count { it.second }}/${regResults.size}, " +
-            "aereo finale=${airplaneOn}, Wi-Fi prima=$wifiBefore dopo=$wifiAfter"
+            "aereo riattivato a fine ciclo=$cycleOk, stato iniziale ripristinato=${airplaneNow == (airplaneBefore ?: false)} " +
+            "(aereo ora $airplaneNow), Wi-Fi prima=$wifiBefore dopo=$wifiAfter"
         EventLog.log("airplane_test", msg)
         _state.update { it.copy(message = msg) }
         refreshSimsInline()

@@ -61,6 +61,35 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("enforce_off_pending", false)
         set(v) { sp.edit().putBoolean("enforce_off_pending", v).apply() }
 
+    /**
+     * Collaudo automatico: SIM il cui stato è stato cambiato e non ancora ripristinato (chiave →
+     * {active: stato iniziale da ripristinare, method}). Scritto PRIMA di toccare la SIM, così un
+     * processo ucciso durante il collaudo lascia traccia e il recupero ripristina lo stato.
+     */
+    @Suppress("ApplySharedPref")
+    fun putSelfTestPending(key: String, restoreActive: Boolean, method: String) = synchronized(LOCK) {
+        val o = JSONObject(sp.getString("selftest_pending", "{}")!!)
+        o.put(key, JSONObject().put("active", restoreActive).put("method", method))
+        sp.edit().putString("selftest_pending", o.toString()).commit()
+        Unit
+    }
+
+    @Suppress("ApplySharedPref")
+    fun removeSelfTestPending(key: String) = synchronized(LOCK) {
+        val o = JSONObject(sp.getString("selftest_pending", "{}")!!)
+        o.remove(key)
+        sp.edit().putString("selftest_pending", o.toString()).commit()
+        Unit
+    }
+
+    /** chiave → (stato da ripristinare, metodo). */
+    fun selfTestPending(): Map<String, Pair<Boolean, String>> {
+        val o = JSONObject(sp.getString("selftest_pending", "{}")!!)
+        return o.keys().asSequence().associateWith { k ->
+            val v = o.getJSONObject(k); v.optBoolean("active") to v.optString("method")
+        }
+    }
+
     /** Hash SMS recenti (deduplicazione). Mantiene al massimo 500 voci. */
     fun seenSmsHash(hash: String): Boolean {
         val list = sp.getString("sms_hashes", "")!!.split(',').filter { it.isNotBlank() }.toMutableList()
@@ -68,5 +97,10 @@ class Prefs(context: Context) {
         list += hash
         sp.edit().putString("sms_hashes", list.takeLast(500).joinToString(",")).apply()
         return false
+    }
+
+    private companion object {
+        /** Le istanze di Prefs condividono lo stesso file: lock comune per le modifiche read-modify-write. */
+        val LOCK = Any()
     }
 }

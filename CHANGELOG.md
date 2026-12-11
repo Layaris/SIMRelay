@@ -7,7 +7,10 @@
   ripristina tutti i livelli (alimentazione → profilo eSIM → UICC).
 - Collaudo automatico: se interrotto durante una verifica (uscita dall'app) il ripristino dello
   stato iniziale veniva saltato e una SIM poteva restare accesa; ora il ripristino è sempre eseguito.
-- 247 test automatici (4 nuovi test di regressione, falliti sul codice precedente).
+- Collaudo interrotto anche con processo ucciso: lo stato da ripristinare è salvato su disco e
+  ripristinato dal recupero automatico (watchdog, riavvio, ritorno di Shizuku).
+- Test modalità aereo: ripristina lo stato iniziale invece di lasciare l'aereo attivo.
+- 253 test automatici (nuovi test di regressione).
 
 ## 0.2.0-poc — 2026-11-29
 ### Collaudo sul telefono

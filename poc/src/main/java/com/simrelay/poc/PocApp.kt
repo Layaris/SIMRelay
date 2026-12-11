@@ -20,7 +20,8 @@ class PocApp : Application() {
         // binder alle app autorizzate), completa subito eventuali spegnimenti in sospeso.
         Shizuku.addBinderReceivedListenerSticky {
             val prefs = Prefs(this)
-            val pending = CycleState.fromJson(prefs.cycleStateJson)?.needsRecovery == true || prefs.enforceOffPending
+            val pending = CycleState.fromJson(prefs.cycleStateJson)?.needsRecovery == true || prefs.enforceOffPending ||
+                prefs.selfTestPending().isNotEmpty()
             if (pending && !CycleService.running.value) {
                 EventLog.log("recover", "Shizuku disponibile: avvio del recupero in sospeso")
                 CycleService.start(this, CycleService.ACTION_RECOVER)

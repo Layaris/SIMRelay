@@ -10,6 +10,7 @@ import androidx.core.app.ServiceCompat
 import com.simrelay.poc.core.EventLog
 import com.simrelay.poc.core.Notifier
 import com.simrelay.poc.core.Prefs
+import com.simrelay.poc.diag.SelfTest
 import com.simrelay.poc.sim.SimController
 import com.simrelay.privileged.EngineStatus
 import com.simrelay.privileged.PrivilegedClient
@@ -80,10 +81,12 @@ class CycleService : Service() {
                         EventLog.log("watchdog", "Watchdog SIM scattato")
                         recoverIfNeeded("watchdog")
                         enforceManagedOffIfPending()
+                        recoverSelfTestIfPending()
                     }
                     ACTION_RECOVER -> {
                         recoverIfNeeded("avvio servizio")
                         enforceManagedOffIfPending()
+                        recoverSelfTestIfPending()
                     }
                     ACTION_BOOT_CHECK -> bootCheck()
                 }
@@ -92,7 +95,8 @@ class CycleService : Service() {
             } finally {
                 // Rete di sicurezza: se resta una SIM da spegnere, nuovo tentativo tra 15 minuti
                 // (anche dopo eccezioni, annullamento del servizio o motore non disponibile).
-                val pending = CycleState.fromJson(prefs.cycleStateJson)?.needsRecovery == true || prefs.enforceOffPending
+                val pending = CycleState.fromJson(prefs.cycleStateJson)?.needsRecovery == true || prefs.enforceOffPending ||
+                    prefs.selfTestPending().isNotEmpty()
                 if (pending) AlarmScheduler.scheduleSafety(this@CycleService, System.currentTimeMillis() + CycleRunner.SAFETY_RETRY_MS)
                 _running.value = false
                 stopSelfResult(lastStartId)
@@ -189,6 +193,15 @@ class CycleService : Service() {
         EventLog.log("boot", "Stato SIM dopo il riavvio: ${arr.length()} disponibili", JSONObject().put("sims", arr))
         recoverIfNeeded("riavvio del dispositivo")
         enforceManagedOffIfPending()
+        recoverSelfTestIfPending()
+    }
+
+    /** Collaudo automatico interrotto (es. processo ucciso): ripristino dello stato iniziale delle SIM. */
+    private suspend fun recoverSelfTestIfPending() {
+        if (Prefs(this).selfTestPending().isEmpty()) return
+        if (PrivilegedClient.get(this).refreshStatus() != EngineStatus.READY) return
+        updateNotification("Ripristino SIM dopo un collaudo interrotto")
+        SelfTest.recoverPending(this)
     }
 
     private fun goForeground(text: String) {

@@ -134,6 +134,8 @@ coperta da un nuovo test.
 | 32 | Lettura del registro eventi sul thread dell'interfaccia | bassa | Lettura in background |
 | 33 | CLI di collaudo: `NullPointerException` se `canDisablePhysicalSubscription` è assente | bassa (solo strumenti di test) | Valore nullo gestito; errori della CLI mostrati dallo script |
 | 34 | (audit 2026-12) SIM spenta su più livelli (UICC disabilitate dal 1° tentativo + alimentazione dal metodo alternativo, o profilo eSIM + UICC) riaccesa solo con il metodo memorizzato: **restava spenta per sempre** | alta | Riattivazione di tutti i livelli spenti: alimentazione → profilo eSIM → UICC (`SimController.enableLayers`) |
+| 36 | (audit 2026-12) Collaudo con processo ucciso (non solo uscita dall'app): nessuna traccia persistente, SIM accesa dal collaudo senza recupero | media | Stato da ripristinare scritto su disco prima di ogni cambio + watchdog; ripristino da watchdog, riavvio, ritorno di Shizuku (`SelfTest.recoverPending`) |
+| 37 | (audit 2026-12) Test aereo della scheda Test terminava sempre con aereo ON | bassa | Stato iniziale ripristinato anche se interrotto |
 | 35 | (audit 2026-12) Collaudo automatico interrotto durante una verifica (uscita dall'app): il ripristino veniva saltato e una SIM accesa dal collaudo poteva **restare accesa** | alta | Ripristino in `finally` non annullabile |
 
 Inoltre il metodo **Automatico** ora prova il metodo alternativo al secondo tentativo di

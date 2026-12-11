@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.simrelay.poc.core.AppClock
 import com.simrelay.poc.core.EventLog
+import com.simrelay.poc.core.Prefs
+import com.simrelay.poc.sim.ControlMethod
 import com.simrelay.poc.diag.SelfTest
 import com.simrelay.poc.fake.FakePrivilegedService
 import com.simrelay.poc.fake.FakeSim
@@ -62,5 +64,43 @@ class SelfTestTest {
         job.cancelAndJoin() // es. uscita dall'app
 
         assertFalse("la SIM accesa dal collaudo deve essere rispenta anche se interrotto", off.active)
+    }
+
+    @Test fun completedRunLeavesNothingPending() = runTest {
+        AppClock.now = { 1_800_000_000_000L + testScheduler.currentTime }
+        val off = FakeSim(2, "8939000000000000200", "SIM 2", homeSlot = 1)
+        val fake = FakePrivilegedService(mutableListOf(off))
+        val sim = SimController(app, serviceProvider = { fake }, io = StandardTestDispatcher(testScheduler))
+        SelfTest(app, sim) { EngineStatus.READY }.run(SelfTest.Options(toggles = true, airplane = false)) {}
+        assertTrue(Prefs(app).selfTestPending().isEmpty())
+        assertFalse(SelfTest.running)
+    }
+
+    /** Processo ucciso durante il collaudo: resta la traccia persistita, il recupero rispegne la SIM. */
+    @Test fun killedProcessIsRecoveredFromPersistedState() = runTest {
+        AppClock.now = { 1_800_000_000_000L + testScheduler.currentTime }
+        val off = FakeSim(2, "8939000000000000200", "SIM 2", homeSlot = 1, uiccEnabled = true).apply { activeSince = 0 }
+        val fake = FakePrivilegedService(mutableListOf(off))
+        val sim = SimController(app, serviceProvider = { fake }, io = StandardTestDispatcher(testScheduler))
+        // Stato lasciato dal processo ucciso: SIM inizialmente spenta, accesa dal collaudo
+        Prefs(app).putSelfTestPending(off.key, false, ControlMethod.UICC_APPS.name)
+        assertTrue(off.active)
+
+        assertTrue(SelfTest.recoverPending(app, sim))
+
+        assertFalse("SIM riportata allo stato iniziale (spenta)", off.active)
+        assertTrue(Prefs(app).selfTestPending().isEmpty())
+    }
+
+    @Test fun unverifiedRestoreStaysPendingForRetry() = runTest {
+        AppClock.now = { 1_800_000_000_000L + testScheduler.currentTime }
+        val stuck = FakeSim(2, "8939000000000000200", "SIM 2", homeSlot = 1, uiccEnabled = true, ignoreDisable = true)
+            .apply { activeSince = 0 }
+        val fake = FakePrivilegedService(mutableListOf(stuck))
+        val sim = SimController(app, serviceProvider = { fake }, io = StandardTestDispatcher(testScheduler))
+        Prefs(app).putSelfTestPending(stuck.key, false, ControlMethod.UICC_APPS.name)
+
+        assertFalse("spegnimento non verificato: resta da ritentare", SelfTest.recoverPending(app, sim))
+        assertTrue(Prefs(app).selfTestPending().containsKey(stuck.key))
     }
 }
